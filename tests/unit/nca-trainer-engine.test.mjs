@@ -356,3 +356,38 @@ test("createNcaTrainer supports non-power-of-two 48x48 training grids and export
   }
   assert.equal(tf.memory().numTensors, baseline);
 });
+
+test("continuing a session preserves float weights, sample pool, identity, and cumulative steps", async () => {
+  await tf.setBackend("cpu");
+  const baseline = tf.memory().numTensors;
+  const patch = syntheticPatch(16);
+  const smallTrainer = (t, p, options) => createNcaTrainer(t, p, {
+    ...options, poolSize: 2, minUnroll: 1, maxUnroll: 1,
+  });
+  const first = await runNcaTrainingSession({
+    patch, gridSize: 16, engine: "fast-random-gram", maxIterations: 1,
+    tf, createTrainerImpl: smallTrainer,
+  });
+  assert.equal(first.resumeState.iteration, 1);
+  assert.ok(first.resumeState.pool.some((sample) => sample.some((v) => v !== 0)));
+  const continued = await runNcaTrainingSession({
+    patch, resumeState: first.resumeState, extraSteps: 1, tf,
+    createTrainerImpl: async (t, p, options) => {
+      assert.equal(options.totalSteps, 2);
+      const trainer = await smallTrainer(t, p, options);
+      const restored = await trainer.exportResumeState();
+      assert.deepEqual(restored.weights, first.resumeState.weights);
+      assert.deepEqual(restored.pool, first.resumeState.pool);
+      assert.equal(trainer.getIteration(), 1);
+      return trainer;
+    },
+    renderPreview: async () => ({ dataUrl: "data:image/png;base64,cHJldmlldw==" }),
+  });
+  assert.equal(continued.step, 2);
+  assert.equal(continued.resumeState.iteration, 2);
+  assert.equal(continued.totalSteps, 2);
+  assert.equal(continued.checkpoint.id, first.checkpoint.id);
+  assert.equal(continued.previewDataUrl, "data:image/png;base64,cHJldmlldw==");
+  assert.notDeepEqual(continued.resumeState.weights, first.resumeState.weights);
+  assert.equal(tf.memory().numTensors, baseline);
+});

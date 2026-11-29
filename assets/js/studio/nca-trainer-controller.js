@@ -9,13 +9,17 @@ import { validateCheckpoint } from "../models/neural-growth/reference.js";
 import { TextureNcaRuntime } from "../models/neural-growth/runtime.js";
 import {
   computePixelVariance,
+  DEFAULT_CONTINUE_STEPS,
+  DEFAULT_TRAINING_GRID_SIZE,
+  DEFAULT_TRAINING_STEPS,
   runNcaTrainingSession,
 } from "../training/nca-trainer.js";
 import { displayMessage } from "../ui/messages.js";
 import { terminal } from "../ui/terminal.js";
 import { updateRangeProgress } from "../ui/workbench-shell.js";
 
-const VALID_GRID_SIZES = new Set([48, 64, 96]);
+const VALID_GRID_SIZES = new Set([32, 48, 64, 96]);
+const VALID_STEP_BUDGETS = new Set([400, 800, 1400]);
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 const CROP_VIEWPORT_SIZE = 256;
 
@@ -51,7 +55,11 @@ export function computeCropRect({
 }) {
   const width = Math.max(1, Number(sourceWidth) || 1);
   const height = Math.max(1, Number(sourceHeight) || 1);
-  const safeZoom = clamp(Number.isFinite(Number(zoom)) ? Number(zoom) : 1, 1, 6);
+  const safeZoom = clamp(
+    Number.isFinite(Number(zoom)) ? Number(zoom) : 1,
+    1,
+    6,
+  );
   const baseSide = Math.min(width, height);
   const side = Math.min(baseSide, Math.max(1, baseSide / safeZoom));
   const half = side * 0.5;
@@ -214,7 +222,7 @@ export function createNcaTrainerController({
   withExclusiveCompute,
   trainingEngineFactory = runNcaTrainingSession,
   runtimeFactory = (options) => new TextureNcaRuntime(options),
-  maxIterations = 300,
+  maxIterations = DEFAULT_TRAINING_STEPS,
   previewInterval = 25,
 }) {
   let sourceImage = null;
@@ -231,6 +239,7 @@ export function createNcaTrainerController({
   let activeCheckpointId = null;
   let activeTrainingSession = null;
   let trainingBusy = false;
+  let lastTrainingRun = null;
   let lossHistory = [];
   let commonsAbortController = null;
   let commonsSelectionAbortController = null;
@@ -248,7 +257,17 @@ export function createNcaTrainerController({
 
   function currentGridSize() {
     const value = Number(elements.trainerGridSize?.value);
-    return VALID_GRID_SIZES.has(value) ? value : 64;
+    return VALID_GRID_SIZES.has(value) ? value : DEFAULT_TRAINING_GRID_SIZE;
+  }
+
+  function currentStepBudget() {
+    const value = Number(elements.trainerStepBudget?.value);
+    return VALID_STEP_BUDGETS.has(value) ? value : maxIterations;
+  }
+
+  function clearContinuation() {
+    lastTrainingRun = null;
+    updateCheckpointActionButtons();
   }
 
   function currentEngineId() {
@@ -574,6 +593,7 @@ export function createNcaTrainerController({
   }
 
   function applyLoadedSource(image, meta) {
+    clearContinuation();
     releaseSource();
     sourceImage = image;
     sourceWidth = meta.width;
@@ -627,6 +647,12 @@ export function createNcaTrainerController({
 
   function updateCheckpointActionButtons() {
     const active = getActiveCheckpoint();
+    if (elements.trainerContinue) {
+      elements.trainerContinue.disabled =
+        trainingBusy ||
+        !lastTrainingRun ||
+        active?.id !== lastTrainingRun.resumeState.id;
+    }
     if (elements.trainerExportJson) {
       elements.trainerExportJson.disabled = !active || trainingBusy;
     }
@@ -671,19 +697,32 @@ export function createNcaTrainerController({
       }
       card.dataset.checkpointId = record.id;
 
-      if (record.thumbnail) {
+      const referenceThumbnail = record.thumbnailDataUrl || record.thumbnail;
+      const thumbnail = record.previewThumbnailDataUrl || referenceThumbnail;
+      const thumbnails = document.createElement("div");
+      thumbnails.className = "trainer-checkpoint-thumbnails";
+      if (thumbnail) {
         const img = document.createElement("img");
         img.className = "trainer-checkpoint-thumb";
-        img.src = record.thumbnail;
-        img.alt = `${record.name} target patch`;
-        card.append(img);
+        img.src = thumbnail;
+        img.alt = `${record.name} ${record.previewThumbnailDataUrl ? "Lab preview" : "target patch (legacy)"}`;
+        thumbnails.append(img);
+        if (record.previewThumbnailDataUrl && referenceThumbnail) {
+          const reference = document.createElement("img");
+          reference.className = "trainer-checkpoint-reference";
+          reference.src = referenceThumbnail;
+          reference.alt = `${record.name} target patch`;
+          reference.title = "Target reference patch";
+          thumbnails.append(reference);
+        }
       } else {
         const badge = document.createElement("div");
         badge.className =
           "trainer-checkpoint-thumb trainer-checkpoint-thumb--empty";
         badge.textContent = "NCA";
-        card.append(badge);
+        thumbnails.append(badge);
       }
+      card.append(thumbnails);
 
       const body = document.createElement("div");
       body.className = "trainer-checkpoint-body";
@@ -694,7 +733,9 @@ export function createNcaTrainerController({
       const meta = document.createElement("p");
       meta.className = "trainer-checkpoint-meta";
       const engineLabel =
-        TRAINER_ENGINE_SPECS[record.engine]?.label || record.engine || "Imported";
+        TRAINER_ENGINE_SPECS[record.engine]?.label ||
+        record.engine ||
+        "Imported";
       const dateText = formatArchiveTime
         ? formatArchiveTime(record.createdAt)
         : String(record.createdAt || "").slice(0, 10);
@@ -727,7 +768,9 @@ export function createNcaTrainerController({
       deleteBtn.type = "button";
       deleteBtn.className = "mini-button text-button--danger";
       deleteBtn.textContent = "Delete";
-      deleteBtn.addEventListener("click", () => deleteCheckpointRecord(record.id));
+      deleteBtn.addEventListener("click", () =>
+        deleteCheckpointRecord(record.id),
+      );
 
       actions.append(exportBtn, openBtn, deleteBtn);
       body.append(title, meta, actions);
@@ -759,20 +802,10 @@ export function createNcaTrainerController({
   }
 
   async function importCheckpointFile(file) {
-    if (!file) return;
+    if (!file || trainingBusy) return;
     try {
       const text = await file.text();
-      const checkpoint = store.importCheckpointJson(text);
-      const saved = await store.saveCheckpoint({
-        id: checkpoint.id,
-        name: checkpoint.name,
-        checkpoint,
-        engine: "imported",
-        gridSize: checkpoint.startup?.gridSize || 64,
-        thumbnail: "",
-      });
-      activeCheckpointId = saved.id;
-      await refreshCheckpoints();
+      const saved = await importCheckpointText(text);
       updateTelemetry({
         status: "Checkpoint imported",
         gridSize: saved.gridSize,
@@ -807,6 +840,10 @@ export function createNcaTrainerController({
     if (elements.trainerStop) elements.trainerStop.disabled = !trainingBusy;
     if (elements.trainerGridSize)
       elements.trainerGridSize.disabled = trainingBusy;
+    if (elements.trainerStepBudget)
+      elements.trainerStepBudget.disabled = trainingBusy;
+    if (elements.trainerImportJson)
+      elements.trainerImportJson.disabled = trainingBusy;
     if (elements.trainerLossEngine)
       elements.trainerLossEngine.disabled = trainingBusy;
     if (elements.trainerImageUpload)
@@ -863,7 +900,11 @@ export function createNcaTrainerController({
             ),
           )
         : null;
-      return { canvas: livePreviewWorkCanvas, variance };
+      return {
+        canvas: livePreviewWorkCanvas,
+        variance,
+        dataUrl: livePreviewWorkCanvas.toDataURL("image/png"),
+      };
     } catch (error) {
       terminal(
         "Trainer preview",
@@ -877,8 +918,22 @@ export function createNcaTrainerController({
   }
 
   async function startTraining() {
+    return runTraining();
+  }
+
+  async function continueTraining() {
+    if (
+      !lastTrainingRun ||
+      getActiveCheckpoint()?.id !== lastTrainingRun.resumeState.id
+    ) {
+      return false;
+    }
+    return runTraining(lastTrainingRun);
+  }
+
+  async function runTraining(continuation = null) {
     if (trainingBusy) return false;
-    const patch = extractTargetPatch();
+    const patch = continuation?.patch || extractTargetPatch();
     if (!patch) {
       setTrainerStatus(
         "Load a target image and crop a texture patch before starting training.",
@@ -889,19 +944,25 @@ export function createNcaTrainerController({
     }
 
     const name = sanitizeModelName(
-      elements.trainerModelName?.value || "Custom Texture",
+      continuation?.resumeState.name ||
+        elements.trainerModelName?.value ||
+        "Custom Texture",
     );
     if (elements.trainerModelName) elements.trainerModelName.value = name;
-    const gridSize = currentGridSize();
-    const engineId = currentEngineId();
-    const engineLabel = currentEngineSpec().label;
+    const gridSize = continuation?.resumeState.size || currentGridSize();
+    const engineId = continuation?.resumeState.engine || currentEngineId();
+    const engineLabel = TRAINER_ENGINE_SPECS[engineId].label;
+    const startStep = continuation?.resumeState.iteration || 0;
 
     if (typeof trainingEngineFactory !== "function") {
       setTrainerStatus("Training engine is unavailable.");
       return false;
     }
 
-    lossHistory = [];
+    if (!continuation) {
+      lastTrainingRun = null;
+      lossHistory = [];
+    }
     drawLossChart(lossHistory);
     drawLivePreview();
     setTrainingUiBusy(true);
@@ -911,8 +972,8 @@ export function createNcaTrainerController({
       backend: "Probing…",
       gridSize,
       engine: engineLabel,
-      step: 0,
-      loss: NaN,
+      step: startStep,
+      loss: continuation?.resumeState.loss ?? NaN,
       stepMs: NaN,
       elapsedSeconds: 0,
     });
@@ -930,7 +991,9 @@ export function createNcaTrainerController({
           gridSize,
           engine: engineId,
           name,
-          maxIterations,
+          maxIterations: currentStepBudget(),
+          resumeState: continuation?.resumeState || null,
+          extraSteps: continuation ? DEFAULT_CONTINUE_STEPS : null,
           previewInterval,
           renderPreview: renderLivePreviewForCheckpoint,
           onStatus(message) {
@@ -993,11 +1056,15 @@ export function createNcaTrainerController({
         : await run();
 
       if (result?.checkpoint) {
+        lastTrainingRun = result.resumeState
+          ? { patch, resumeState: result.resumeState }
+          : null;
         const saved = await store.saveCheckpoint({
           id: result.checkpoint.id,
           name: result.checkpoint.name,
           checkpoint: result.checkpoint,
-          thumbnail: patch.dataUrl,
+          previewThumbnailDataUrl: result.previewDataUrl,
+          thumbnailDataUrl: patch.dataUrl,
           engine: engineId,
           gridSize,
           step: result.step,
@@ -1293,7 +1360,9 @@ export function createNcaTrainerController({
     const query = elements.commonsInput?.value.trim() || "";
     if (!query) {
       if (elements.commonsStatus) {
-        elements.commonsStatus.textContent = displayMessage("Enter search terms.");
+        elements.commonsStatus.textContent = displayMessage(
+          "Enter search terms.",
+        );
       }
       return;
     }
@@ -1339,7 +1408,10 @@ export function createNcaTrainerController({
         "warning",
       );
     } finally {
-      if (requestController === commonsAbortController && elements.commonsButton) {
+      if (
+        requestController === commonsAbortController &&
+        elements.commonsButton
+      ) {
         elements.commonsButton.disabled = false;
         elements.commonsButton.textContent = "Search";
       }
@@ -1358,7 +1430,8 @@ export function createNcaTrainerController({
     elements.trainerCropCanvas?.addEventListener(
       "pointerdown",
       (event) => {
-        if (!sourceImage || event.button !== 0) return;
+        if (trainingBusy || !sourceImage || event.button !== 0) return;
+        clearContinuation();
         const rect = elements.trainerCropCanvas.getBoundingClientRect();
         dragState = {
           pointerId: event.pointerId,
@@ -1380,7 +1453,11 @@ export function createNcaTrainerController({
     elements.trainerCropCanvas?.addEventListener(
       "pointermove",
       (event) => {
-        if (!dragState || dragState.pointerId !== event.pointerId || !sourceImage) {
+        if (
+          !dragState ||
+          dragState.pointerId !== event.pointerId ||
+          !sourceImage
+        ) {
           return;
         }
         const region = computeCropRegion();
@@ -1407,7 +1484,11 @@ export function createNcaTrainerController({
     );
 
     const endDrag = (event) => {
-      if (!dragState || (event.pointerId !== undefined && event.pointerId !== dragState.pointerId)) {
+      if (
+        !dragState ||
+        (event.pointerId !== undefined &&
+          event.pointerId !== dragState.pointerId)
+      ) {
         return;
       }
       dragState = null;
@@ -1420,6 +1501,7 @@ export function createNcaTrainerController({
     elements.trainerCropZoom?.addEventListener(
       "input",
       () => {
+        clearContinuation();
         cropZoom = clamp(Number(elements.trainerCropZoom.value) || 1, 1, 6);
         renderCropAndPatch();
       },
@@ -1429,6 +1511,7 @@ export function createNcaTrainerController({
     elements.trainerCropReset?.addEventListener(
       "click",
       () => {
+        clearContinuation();
         cropZoom = 1;
         cropCenterX = 0.5;
         cropCenterY = 0.5;
@@ -1440,6 +1523,7 @@ export function createNcaTrainerController({
     elements.trainerGridSize?.addEventListener(
       "change",
       () => {
+        clearContinuation();
         renderCropAndPatch();
         updateTelemetry();
       },
@@ -1449,6 +1533,7 @@ export function createNcaTrainerController({
     elements.trainerLossEngine?.addEventListener(
       "change",
       () => {
+        clearContinuation();
         updateEngineNote();
         updateTelemetry();
       },
@@ -1456,6 +1541,11 @@ export function createNcaTrainerController({
     );
 
     elements.trainerStart?.addEventListener("click", startTraining, options);
+    elements.trainerContinue?.addEventListener(
+      "click",
+      continueTraining,
+      options,
+    );
     elements.trainerPause?.addEventListener(
       "click",
       pauseOrResumeTraining,
@@ -1514,26 +1604,39 @@ export function createNcaTrainerController({
     releaseSource();
     activeTrainingSession?.stop?.();
     activeTrainingSession = null;
+    lastTrainingRun = null;
+  }
+
+  async function importCheckpointText(text) {
+    if (trainingBusy)
+      throw new Error("Wait for training to finish before importing.");
+    const checkpoint = store.importCheckpointJson(text);
+    const render = () =>
+      renderLivePreviewForCheckpoint(checkpoint, { final: true });
+    const preview = withExclusiveCompute
+      ? await withExclusiveCompute(render)
+      : await render();
+    const saved = await store.saveCheckpoint({
+      id: checkpoint.id,
+      name: checkpoint.name,
+      checkpoint,
+      engine: "imported",
+      gridSize: checkpoint.startup?.gridSize || 128,
+      previewThumbnailDataUrl: preview.dataUrl,
+    });
+    lastTrainingRun = null;
+    activeCheckpointId = saved.id;
+    await refreshCheckpoints();
+    return saved;
   }
 
   return Object.freeze({
     initialize,
     refreshPanels,
     dispose,
+    startTraining,
+    continueTraining,
     getTargetPatch: extractTargetPatch,
-    importCheckpointText: async (text) => {
-      const checkpoint = store.importCheckpointJson(text);
-      const saved = await store.saveCheckpoint({
-        id: checkpoint.id,
-        name: checkpoint.name,
-        checkpoint,
-        engine: "imported",
-        gridSize: checkpoint.startup?.gridSize || 64,
-        thumbnail: "",
-      });
-      activeCheckpointId = saved.id;
-      await refreshCheckpoints();
-      return saved;
-    },
+    importCheckpointText,
   });
 }

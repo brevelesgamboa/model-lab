@@ -36,7 +36,7 @@ function validCheckpoint(overrides = {}) {
   };
 }
 
-function createFakeIndexedDb() {
+function createFakeIndexedDb(seedRecords = []) {
   const databases = new Map();
   let openedName = null;
   let openedStore = null;
@@ -61,7 +61,7 @@ function createFakeIndexedDb() {
         let storeMap = databases.get(name);
         const isNew = !storeMap;
         if (!storeMap) {
-          storeMap = new Map();
+          storeMap = new Map(seedRecords.map((entry) => [entry.id, structuredClone(entry)]));
           databases.set(name, storeMap);
         }
         const db = {
@@ -264,4 +264,38 @@ test("importCheckpointJson rejects corrupt JSON, wrong format, and mismatched la
     () => importCheckpointJson(JSON.stringify(badScale)),
     /Invalid weight scale/,
   );
+});
+
+test("store persists actual preview and reference thumbnails across IndexedDB sessions", async () => {
+  const { fakeIndexedDB } = createFakeIndexedDb();
+  const store = createNcaTrainerStore({ indexedDB: fakeIndexedDB });
+  const previewThumbnailDataUrl = "data:image/png;base64,cHJldmlldw==";
+  const thumbnailDataUrl = "data:image/png;base64,cmVmZXJlbmNl";
+  await store.saveCheckpoint({ checkpoint: validCheckpoint(), previewThumbnailDataUrl, thumbnailDataUrl });
+  const reopened = createNcaTrainerStore({ indexedDB: fakeIndexedDB });
+  const record = await reopened.getCheckpoint("custom-moss-01");
+  assert.equal(record.previewThumbnailDataUrl, previewThumbnailDataUrl);
+  assert.equal(record.thumbnailDataUrl, thumbnailDataUrl);
+  assert.equal((await reopened.listCheckpoints())[0].previewThumbnailDataUrl, previewThumbnailDataUrl);
+});
+
+test("store reads old thumbnailDataUrl and thumbnail records without a database migration", async () => {
+  for (const field of ["thumbnailDataUrl", "thumbnail"]) {
+    const thumbnail = "data:image/png;base64,b2xk";
+    const { fakeIndexedDB } = createFakeIndexedDb([{
+      id: "custom-moss-01", checkpoint: validCheckpoint(), [field]: thumbnail,
+    }]);
+    const store = createNcaTrainerStore({ indexedDB: fakeIndexedDB });
+    const record = await store.getCheckpoint("custom-moss-01");
+    assert.equal(record.previewThumbnailDataUrl, "");
+    assert.equal(record.thumbnailDataUrl, thumbnail);
+    assert.equal(record.thumbnail, thumbnail);
+  }
+  const store = createNcaTrainerStore({ indexedDB: null });
+  const record = await store.saveCheckpoint({
+    checkpoint: validCheckpoint(), previewThumbnailDataUrl: "https://example.com/preview.png",
+    thumbnailDataUrl: "javascript:alert(1)",
+  });
+  assert.equal(record.previewThumbnailDataUrl, "");
+  assert.equal(record.thumbnailDataUrl, "");
 });

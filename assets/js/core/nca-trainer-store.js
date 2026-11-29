@@ -9,6 +9,12 @@ export const NCA_TRAINER_STORE_NAME = "checkpoints";
 const DB_VERSION = 1;
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
+function imageDataUrl(value) {
+  return typeof value === "string" && value.startsWith("data:image/")
+    ? value
+    : "";
+}
+
 function serializeCheckpoint(input) {
   const validated = validateCheckpoint(input);
   const serialized = {
@@ -28,7 +34,11 @@ function serializeCheckpoint(input) {
       weights: Array.from(layer.weights),
     })),
   };
-  if (input?.source && typeof input.source === "object" && !Array.isArray(input.source)) {
+  if (
+    input?.source &&
+    typeof input.source === "object" &&
+    !Array.isArray(input.source)
+  ) {
     serialized.source = deepClone(input.source);
   }
   return serialized;
@@ -64,11 +74,12 @@ function normalizeRecord(input) {
         ? input.createdAt
         : now,
     updatedAt: now,
+    previewThumbnailDataUrl: imageDataUrl(input.previewThumbnailDataUrl),
+    thumbnailDataUrl:
+      imageDataUrl(input.thumbnailDataUrl) || imageDataUrl(input.thumbnail),
+    // Retain the original reference-thumbnail field for existing consumers.
     thumbnail:
-      typeof input.thumbnail === "string" &&
-      input.thumbnail.startsWith("data:image/")
-        ? input.thumbnail
-        : "",
+      imageDataUrl(input.thumbnailDataUrl) || imageDataUrl(input.thumbnail),
     engine:
       typeof input.engine === "string" && input.engine.trim()
         ? input.engine.trim().slice(0, 64)

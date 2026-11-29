@@ -305,39 +305,6 @@
   flex: 1 1 140px;
   margin-bottom: 0 !important;
 }
-.trainer-patch-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 5px;
-  background: var(--bg-card-nested);
-}
-#trainer-patch-preview {
-  display: block;
-  flex: 0 0 auto;
-  width: 72px;
-  height: 72px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  background: #050506;
-  image-rendering: pixelated;
-}
-.trainer-patch-info {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-.trainer-patch-info strong {
-  font-size: 12px;
-  font-weight: 600;
-}
-.trainer-patch-info span {
-  font-size: 11px;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
 .trainer-note {
   margin: 16px 0 14px;
   padding: 12px 14px;
@@ -420,10 +387,13 @@
 }
 .trainer-visuals {
   display: grid;
-  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-items: start;
   margin-bottom: 14px;
+}
+.trainer-visual-slot--chart {
+  grid-column: 1 / -1;
 }
 .trainer-visual-slot {
   min-width: 0;
@@ -434,6 +404,7 @@
   font-size: 11px;
   color: var(--text-secondary);
 }
+#trainer-patch-preview,
 #trainer-live-preview {
   display: block;
   width: 100%;
@@ -493,6 +464,17 @@
 }
 .trainer-checkpoint-card.is-selected {
   border-color: var(--accent-mod);
+}
+.trainer-checkpoint-thumbnails {
+  display: grid;
+  gap: 6px;
+}
+.trainer-checkpoint-reference {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  object-fit: cover;
 }
 .trainer-checkpoint-thumb {
   width: 48px;
@@ -735,9 +717,6 @@
   }
   .trainer-panel--telemetry {
     grid-column: auto;
-  }
-  .trainer-visuals {
-    grid-template-columns: minmax(0, 1fr);
   }
   .commons-results {
     grid-template-columns: minmax(0, 1fr);

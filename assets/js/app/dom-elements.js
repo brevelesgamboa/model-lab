@@ -188,9 +188,11 @@ export function collectElements() {
 
     trainerModelName: document.getElementById("trainer-model-name"),
     trainerGridSize: document.getElementById("trainer-grid-size"),
+    trainerStepBudget: document.getElementById("trainer-step-budget"),
     trainerLossEngine: document.getElementById("trainer-loss-engine"),
     trainerEngineNote: document.getElementById("trainer-engine-note"),
     trainerStart: document.getElementById("trainer-start"),
+    trainerContinue: document.getElementById("trainer-continue"),
     trainerPause: document.getElementById("trainer-pause"),
     trainerStop: document.getElementById("trainer-stop"),
     trainerProgress: document.getElementById("trainer-progress"),

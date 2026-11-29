@@ -1275,18 +1275,6 @@
                         Reset crop
                       </button>
                     </div>
-                    <div class="trainer-patch-row">
-                      <canvas
-                        id="trainer-patch-preview"
-                        width="96"
-                        height="96"
-                        aria-label="Target patch preview"
-                      ></canvas>
-                      <div class="trainer-patch-info">
-                        <strong>Target patch preview</strong>
-                        <span id="trainer-patch-meta">No target patch</span>
-                      </div>
-                    </div>
                   </div>
 
                   <details id="dataset-library" class="dataset-library">
@@ -1361,9 +1349,19 @@
                   <label class="field">
                     <span>Training grid resolution</span>
                     <select id="trainer-grid-size">
-                      <option value="48">48×48 (Draft)</option>
-                      <option value="64" selected>64×64 (Balanced)</option>
-                      <option value="96">96×96 (Detailed)</option>
+                      <option value="32">32×32 Draft</option>
+                      <option value="48" selected>48×48 Balanced (default)</option>
+                      <option value="64">64×64 Detailed</option>
+                      <option value="96">96×96 Ultra</option>
+                    </select>
+                  </label>
+
+                  <label class="field">
+                    <span>Training step budget</span>
+                    <select id="trainer-step-budget">
+                      <option value="400">400 Quick</option>
+                      <option value="800" selected>800 Standard</option>
+                      <option value="1400">1400 High Quality</option>
                     </select>
                   </label>
 
@@ -1413,6 +1411,14 @@
                       disabled
                     >
                       Stop Training
+                    </button>
+                    <button
+                      id="trainer-continue"
+                      class="mini-button"
+                      type="button"
+                      disabled
+                    >
+                      Continue (+400 steps)
                     </button>
                   </div>
 
@@ -1466,7 +1472,17 @@
 
                   <div class="trainer-visuals">
                     <div class="trainer-visual-slot">
-                      <span>Live preview (128×128)</span>
+                      <span>Target patch</span>
+                      <canvas
+                        id="trainer-patch-preview"
+                        width="128"
+                        height="128"
+                        aria-label="Target patch preview"
+                      ></canvas>
+                      <span id="trainer-patch-meta">No target patch</span>
+                    </div>
+                    <div class="trainer-visual-slot">
+                      <span>Lab preview (128×128)</span>
                       <canvas
                         id="trainer-live-preview"
                         width="128"
@@ -1496,7 +1512,7 @@
                     </div>
                     <div>
                       <dt>Grid size</dt>
-                      <dd id="trainer-stat-grid">64 × 64</dd>
+                      <dd id="trainer-stat-grid">48 × 48</dd>
                     </div>
                     <div>
                       <dt>Engine</dt>

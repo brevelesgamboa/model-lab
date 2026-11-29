@@ -130,7 +130,12 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
   await page.locator('[data-view="experiments"]').click();
   await expect(page.locator("#experiments-title")).toHaveText("Texture Trainer");
   await expect(page.locator("#trainer-start")).toBeVisible();
+  test.setTimeout(75_000);
   await expect(page.locator("#trainer-stop")).toBeDisabled();
+  await expect(page.locator("#trainer-continue")).toBeDisabled();
+  await expect(page.locator("#trainer-grid-size")).toHaveValue("48");
+  await expect(page.locator("#trainer-step-budget")).toHaveValue("800");
+  await page.locator("#trainer-step-budget").selectOption("400");
   await expect(page.locator("#trainer-crop-zoom")).toBeDisabled();
 
   await page.locator("#trainer-start").click();
@@ -145,7 +150,7 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
     "texture-source.png (2400 × 1200 px)",
   );
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
-    "64 × 64 px patch ready",
+    "48 × 48 px patch ready",
   );
   await expect(page.locator("#trainer-crop-zoom")).toBeEnabled();
   await expect(page.locator("#trainer-crop-reset")).toBeEnabled();
@@ -212,6 +217,8 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
   await page.locator("#trainer-model-name").fill("Woven Cobalt");
   await page.locator("#trainer-grid-size").selectOption("48");
   await expect(page.locator("#trainer-stat-grid")).toHaveText("48 × 48");
+  await page.locator("#trainer-grid-size").selectOption("32");
+  await expect(page.locator("#trainer-stat-grid")).toHaveText("32 × 32");
   await expect(page.locator("#trainer-pause")).toBeDisabled();
 
   await page.locator("#trainer-start").click();
@@ -242,6 +249,19 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
     "Woven Cobalt",
   );
   await expect(page.locator("#trainer-open-lab")).toBeEnabled();
+  await expect(page.locator("#trainer-continue")).toBeEnabled();
+  const previewUrl = await page.locator("#trainer-live-preview").evaluate((canvas) => canvas.toDataURL());
+  await expect(page.locator(".trainer-checkpoint-thumb")).toHaveAttribute("src", previewUrl);
+  await expect(page.locator(".trainer-checkpoint-reference")).toBeVisible();
+  const firstStep = Number(await page.locator("#trainer-stat-step").textContent());
+  await page.locator("#trainer-continue").click();
+  await expect(page.locator("#trainer-continue")).toBeDisabled();
+  await expect.poll(async () => Number(await page.locator("#trainer-stat-step").textContent()), {
+    timeout: 30_000,
+  }).toBeGreaterThan(firstStep);
+  await page.locator("#trainer-stop").click();
+  await expect(page.locator("#trainer-continue")).toBeEnabled({ timeout: 20_000 });
+  await expect(page.locator(".trainer-checkpoint-card")).toHaveCount(1);
 
   // Open trained checkpoint directly in Lab -> Neural Growth
   await page.locator("#trainer-open-lab").click();
@@ -303,6 +323,11 @@ test("Texture Trainer imports, persists in IndexedDB, exports, opens in Lab, and
   );
   await expect(page.locator("#trainer-export-json")).toBeEnabled();
   await expect(page.locator("#trainer-open-lab")).toBeEnabled();
+  await expect(page.locator(".trainer-checkpoint-thumb")).toHaveAttribute("alt", "Imported Mosaic Lab preview");
+  expect(await page.locator(".trainer-checkpoint-thumb").evaluate(async (image) => {
+    await image.decode();
+    return image.naturalWidth;
+  })).toBe(128);
 
   const download = page.waitForEvent("download");
   await page.locator("#trainer-export-json").click();
@@ -488,7 +513,7 @@ test("Wikimedia Commons search upgrades selected texture to full resolution and 
     "Direct_texture.png (1800 × 900 px)",
   );
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
-    "64 × 64 px patch ready",
+    "48 × 48 px patch ready",
   );
 
   // 2) TIFF format queries 1920px rendition via Action API.
