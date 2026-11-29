@@ -1399,6 +1399,14 @@
                       Start Training
                     </button>
                     <button
+                      id="trainer-pause"
+                      class="mini-button"
+                      type="button"
+                      disabled
+                    >
+                      Pause
+                    </button>
+                    <button
                       id="trainer-stop"
                       class="mini-button text-button--danger"
                       type="button"
@@ -1501,6 +1509,10 @@
                     <div>
                       <dt>Loss</dt>
                       <dd id="trainer-stat-loss">—</dd>
+                    </div>
+                    <div>
+                      <dt>Step time</dt>
+                      <dd id="trainer-stat-step-ms">—</dd>
                     </div>
                     <div>
                       <dt>Elapsed time</dt>

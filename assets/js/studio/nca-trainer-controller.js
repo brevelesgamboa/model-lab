@@ -5,6 +5,12 @@ import {
 } from "../core/commons-search.js";
 import { NcaTrainerStore } from "../core/nca-trainer-store.js";
 import { clamp, downloadBlob, sanitizeModelName } from "../core/utils.js";
+import { validateCheckpoint } from "../models/neural-growth/reference.js";
+import { TextureNcaRuntime } from "../models/neural-growth/runtime.js";
+import {
+  computePixelVariance,
+  runNcaTrainingSession,
+} from "../training/nca-trainer.js";
 import { displayMessage } from "../ui/messages.js";
 import { terminal } from "../ui/terminal.js";
 import { updateRangeProgress } from "../ui/workbench-shell.js";
@@ -206,7 +212,10 @@ export function createNcaTrainerController({
   setStatus,
   formatArchiveTime,
   withExclusiveCompute,
-  trainingEngineFactory = null,
+  trainingEngineFactory = runNcaTrainingSession,
+  runtimeFactory = (options) => new TextureNcaRuntime(options),
+  maxIterations = 300,
+  previewInterval = 25,
 }) {
   let sourceImage = null;
   let sourceWidth = 0;
@@ -227,6 +236,7 @@ export function createNcaTrainerController({
   let commonsSelectionAbortController = null;
   const eventController = new AbortController();
   const patchWorkCanvas = document.createElement("canvas");
+  const livePreviewWorkCanvas = document.createElement("canvas");
 
   function releaseSource() {
     sourceCleanup?.();
@@ -271,6 +281,7 @@ export function createNcaTrainerController({
     engine = currentEngineSpec().label,
     step,
     loss,
+    stepMs,
     elapsedSeconds,
     tensors,
   } = {}) {
@@ -292,6 +303,11 @@ export function createNcaTrainerController({
     if (loss !== undefined && elements.trainerStatLoss) {
       elements.trainerStatLoss.textContent = Number.isFinite(loss)
         ? loss.toFixed(5)
+        : "—";
+    }
+    if (stepMs !== undefined && elements.trainerStatStepMs) {
+      elements.trainerStatStepMs.textContent = Number.isFinite(stepMs)
+        ? `${stepMs.toFixed(1)} ms`
         : "—";
     }
     if (elapsedSeconds !== undefined && elements.trainerStatElapsed) {
@@ -784,6 +800,10 @@ export function createNcaTrainerController({
   function setTrainingUiBusy(busy) {
     trainingBusy = Boolean(busy);
     if (elements.trainerStart) elements.trainerStart.disabled = trainingBusy;
+    if (elements.trainerPause) {
+      elements.trainerPause.disabled = !trainingBusy;
+      if (!trainingBusy) elements.trainerPause.textContent = "Pause";
+    }
     if (elements.trainerStop) elements.trainerStop.disabled = !trainingBusy;
     if (elements.trainerGridSize)
       elements.trainerGridSize.disabled = trainingBusy;
@@ -791,8 +811,69 @@ export function createNcaTrainerController({
       elements.trainerLossEngine.disabled = trainingBusy;
     if (elements.trainerImageUpload)
       elements.trainerImageUpload.disabled = trainingBusy;
+    if (elements.trainerModelName)
+      elements.trainerModelName.disabled = trainingBusy;
     renderCropCanvas();
     updateCheckpointActionButtons();
+  }
+
+  async function renderLivePreviewForCheckpoint(
+    checkpoint,
+    { final = false } = {},
+  ) {
+    livePreviewWorkCanvas.width = 128;
+    livePreviewWorkCanvas.height = 128;
+    let runtime = null;
+    try {
+      const model = validateCheckpoint(checkpoint);
+      runtime = runtimeFactory({
+        model,
+        size: 128,
+        seed: model.startup?.seed ?? 17,
+      });
+      const totalSteps = final
+        ? Math.min(128, model.startup?.previewSteps || 96)
+        : 64;
+      const bursts = 4;
+      const chunk = Math.max(1, Math.floor(totalSteps / bursts));
+      for (let b = 0; b < bursts; b += 1) {
+        runtime.step(chunk);
+        runtime.draw(livePreviewWorkCanvas);
+        drawLivePreview(livePreviewWorkCanvas);
+        if (b + 1 < bursts) {
+          await new Promise((resolve) => {
+            if (typeof globalThis.requestAnimationFrame === "function") {
+              globalThis.requestAnimationFrame(() => resolve());
+            } else {
+              globalThis.setTimeout(resolve, 0);
+            }
+          });
+        }
+      }
+      const ctx = livePreviewWorkCanvas.getContext("2d", {
+        willReadFrequently: true,
+      });
+      const variance = ctx
+        ? computePixelVariance(
+            ctx.getImageData(
+              0,
+              0,
+              livePreviewWorkCanvas.width,
+              livePreviewWorkCanvas.height,
+            ),
+          )
+        : null;
+      return { canvas: livePreviewWorkCanvas, variance };
+    } catch (error) {
+      terminal(
+        "Trainer preview",
+        `Preview unavailable: ${error instanceof Error ? error.message : String(error)}`,
+        "warning",
+      );
+      return { canvas: null, variance: null };
+    } finally {
+      runtime?.dispose?.();
+    }
   }
 
   async function startTraining() {
@@ -816,38 +897,31 @@ export function createNcaTrainerController({
     const engineLabel = currentEngineSpec().label;
 
     if (typeof trainingEngineFactory !== "function") {
-      updateTelemetry({
-        status: "Patch ready (Phase 1)",
-        gridSize,
-        engine: engineLabel,
-        step: 0,
-        loss: NaN,
-        elapsedSeconds: 0,
-      });
-      setTrainerStatus(
-        `Target patch (${gridSize}×${gridSize}) validated with ${engineLabel}. Live TensorFlow.js training engines will attach in Phase 2 — you can import or open a checkpoint JSON now.`,
-      );
-      terminal(
-        "Trainer",
-        `${name} · ${gridSize}×${gridSize} · ${engineLabel} patch validated (Phase 1 scaffold)`,
-      );
-      setStatus("Target patch validated");
-      return true;
+      setTrainerStatus("Training engine is unavailable.");
+      return false;
     }
 
-    // Phase 2 live TF.js training hook
     lossHistory = [];
     drawLossChart(lossHistory);
+    drawLivePreview();
     setTrainingUiBusy(true);
     if (elements.trainerProgress) elements.trainerProgress.value = 1;
     updateTelemetry({
-      status: "Starting",
+      status: "Preparing",
+      backend: "Probing…",
       gridSize,
       engine: engineLabel,
       step: 0,
       loss: NaN,
+      stepMs: NaN,
       elapsedSeconds: 0,
     });
+    setTrainerStatus(
+      engineId === "mobilenet"
+        ? "Preparing MobileNetV1 early feature extractor (downloads once, then cached offline)…"
+        : `Initializing ${engineLabel} on ${gridSize}×${gridSize} grid…`,
+    );
+    setStatus("Initializing NCA training");
 
     try {
       const run = () =>
@@ -856,25 +930,59 @@ export function createNcaTrainerController({
           gridSize,
           engine: engineId,
           name,
-          onProgress({ step, loss, elapsedSeconds, progress, tensors, previewCanvas }) {
+          maxIterations,
+          previewInterval,
+          renderPreview: renderLivePreviewForCheckpoint,
+          onStatus(message) {
+            if (!message) return;
+            setTrainerStatus(message);
+            terminal("Trainer", message);
+          },
+          onProgress({
+            stage,
+            backend,
+            step,
+            loss,
+            stepMs,
+            elapsedSeconds,
+            progress,
+            tensors,
+            statusText,
+            leakWarning,
+            previewCanvas,
+          }) {
             if (Number.isFinite(loss)) {
               lossHistory.push({ step, loss });
               drawLossChart(lossHistory);
             }
             if (previewCanvas) drawLivePreview(previewCanvas);
             if (elements.trainerProgress && Number.isFinite(progress)) {
-              elements.trainerProgress.value = clamp(progress, 0, 100);
+              elements.trainerProgress.value = clamp(progress, 1, 100);
             }
+            const statusLabel =
+              stage === "download"
+                ? "Downloading"
+                : stage === "prepare"
+                  ? "Preparing"
+                  : stage === "paused"
+                    ? "Paused"
+                    : "Training";
             updateTelemetry({
-              status: "Training",
-              backend: globalThis.tf?.getBackend?.()?.toUpperCase() || "TFJS",
+              status: statusLabel,
+              backend:
+                backend?.toUpperCase?.() ||
+                globalThis.tf?.getBackend?.()?.toUpperCase() ||
+                "TFJS",
               gridSize,
               engine: engineLabel,
               step,
               loss,
+              stepMs,
               elapsedSeconds,
               tensors: tensors ?? globalThis.tf?.memory?.().numTensors ?? 0,
             });
+            if (statusText) setTrainerStatus(statusText);
+            if (leakWarning) terminal("Trainer memory", leakWarning, "warning");
           },
           setSession(session) {
             activeTrainingSession = session;
@@ -883,6 +991,7 @@ export function createNcaTrainerController({
       const result = withExclusiveCompute
         ? await withExclusiveCompute(run)
         : await run();
+
       if (result?.checkpoint) {
         const saved = await store.saveCheckpoint({
           id: result.checkpoint.id,
@@ -896,20 +1005,75 @@ export function createNcaTrainerController({
         });
         activeCheckpointId = saved.id;
         await refreshCheckpoints();
+        if (elements.trainerProgress) {
+          elements.trainerProgress.value = result.stopped ? 0 : 100;
+        }
+        const statusText = result.collapsed
+          ? "Low variance"
+          : result.stopped
+            ? "Stopped & saved"
+            : "Ready";
         updateTelemetry({
-          status: "Ready",
+          status: statusText,
+          backend:
+            result.backend?.toUpperCase?.() ||
+            globalThis.tf?.getBackend?.()?.toUpperCase() ||
+            "TFJS",
           gridSize,
           engine: engineLabel,
           step: result.step ?? 0,
           loss: result.loss ?? NaN,
+          stepMs: result.stepMs ?? NaN,
+          elapsedSeconds: result.elapsedSeconds ?? 0,
+          tensors: globalThis.tf?.memory?.().numTensors ?? 0,
         });
-        setTrainerStatus(`${saved.name} trained and saved locally.`);
-        setStatus("Texture NCA checkpoint ready");
+        if (result.collapsed) {
+          setTrainerStatus(
+            `${saved.name} saved (${result.step} steps), but the 128×128 preview has low spatial variance (possible collapse). Try Pyramid Patch OT or train more steps.`,
+          );
+          terminal(
+            "Trainer variance",
+            `${saved.name} preview showed low spatial variance`,
+            "warning",
+          );
+          setStatus("Checkpoint saved (low variance)");
+        } else if (result.stopped) {
+          setTrainerStatus(
+            `${saved.name} stopped at step ${result.step} and saved locally. Click Open in Lab to inspect it in Neural Growth.`,
+          );
+          terminal("Trainer", `${saved.name} saved at step ${result.step}`);
+          setStatus("Training stopped & checkpoint saved");
+        } else {
+          setTrainerStatus(
+            `${saved.name} trained (${result.step} steps) and saved locally. Click Open in Lab to run it in Neural Growth.`,
+          );
+          terminal("Trainer", `${saved.name} completed (${result.step} steps)`);
+          setStatus("Texture NCA checkpoint ready");
+        }
+      } else {
+        if (elements.trainerProgress) elements.trainerProgress.value = 0;
+        updateTelemetry({
+          status: "Stopped",
+          gridSize,
+          engine: engineLabel,
+          step: 0,
+          loss: NaN,
+          stepMs: NaN,
+          tensors: globalThis.tf?.memory?.().numTensors ?? 0,
+        });
+        setTrainerStatus("Training stopped before first checkpoint.");
+        setStatus("Training stopped");
       }
       return true;
     } catch (error) {
+      if (elements.trainerProgress) elements.trainerProgress.value = 0;
       const message = error instanceof Error ? error.message : String(error);
-      updateTelemetry({ status: "Error" });
+      updateTelemetry({
+        status: "Error",
+        backend:
+          globalThis.tf?.getBackend?.()?.toUpperCase?.() || "Unavailable",
+        tensors: globalThis.tf?.memory?.().numTensors ?? 0,
+      });
       setTrainerStatus(`Training error: ${message}`);
       terminal("Trainer", message, "warning");
       setStatus("Training error");
@@ -920,10 +1084,35 @@ export function createNcaTrainerController({
     }
   }
 
+  function pauseOrResumeTraining() {
+    if (!activeTrainingSession) return;
+    if (activeTrainingSession.isPaused?.()) {
+      activeTrainingSession.resume?.();
+      if (elements.trainerPause) elements.trainerPause.textContent = "Pause";
+      updateTelemetry({ status: "Training" });
+      setTrainerStatus("Resumed NCA training.");
+      setStatus("Training resumed");
+      return;
+    }
+    if (activeTrainingSession.pause?.()) {
+      if (elements.trainerPause) elements.trainerPause.textContent = "Resume";
+      updateTelemetry({ status: "Paused" });
+      setTrainerStatus(
+        "Training paused. Click Resume to continue or Stop Training to save the latest checkpoint.",
+      );
+      setStatus("Training paused");
+    }
+  }
+
   function stopTraining() {
     if (activeTrainingSession?.stop) {
+      if (elements.trainerPause) {
+        elements.trainerPause.disabled = true;
+        elements.trainerPause.textContent = "Pause";
+      }
+      if (elements.trainerStop) elements.trainerStop.disabled = true;
       activeTrainingSession.stop();
-      setTrainerStatus("Stopping training and preserving latest checkpoint.");
+      setTrainerStatus("Stopping training and preserving latest checkpoint…");
       setStatus("Stopping training");
       return;
     }
@@ -1267,6 +1456,11 @@ export function createNcaTrainerController({
     );
 
     elements.trainerStart?.addEventListener("click", startTraining, options);
+    elements.trainerPause?.addEventListener(
+      "click",
+      pauseOrResumeTraining,
+      options,
+    );
     elements.trainerStop?.addEventListener("click", stopTraining, options);
 
     elements.trainerImportJson?.addEventListener(

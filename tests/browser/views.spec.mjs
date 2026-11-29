@@ -210,10 +210,67 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
   await page.locator("#trainer-loss-engine").selectOption("pyramid-patch-ot");
 
   await page.locator("#trainer-model-name").fill("Woven Cobalt");
+  await page.locator("#trainer-grid-size").selectOption("48");
+  await expect(page.locator("#trainer-stat-grid")).toHaveText("48 × 48");
+  await expect(page.locator("#trainer-pause")).toBeDisabled();
+
   await page.locator("#trainer-start").click();
-  await expect(page.locator("#trainer-status")).toContainText("Phase 2");
-  await expect(page.locator("#trainer-stat-status")).toHaveText(
-    "Patch ready (Phase 1)",
+  await expect(page.locator("#trainer-pause")).toBeEnabled();
+  await expect(page.locator("#trainer-stop")).toBeEnabled();
+
+  await expect
+    .poll(async () => Number(await page.locator("#trainer-stat-step").textContent()), {
+      timeout: 30_000,
+    })
+    .toBeGreaterThanOrEqual(1);
+  await expect(page.locator("#trainer-stat-backend")).not.toHaveText("Standby");
+  await expect(page.locator("#trainer-stat-step-ms")).toContainText("ms");
+
+  // Pause & Resume lifecycle
+  await page.locator("#trainer-pause").click();
+  await expect(page.locator("#trainer-pause")).toHaveText("Resume");
+  await expect(page.locator("#trainer-stat-status")).toHaveText("Paused");
+  await page.locator("#trainer-pause").click();
+  await expect(page.locator("#trainer-pause")).toHaveText("Pause");
+
+  // Stop saves checkpoint + updates live preview + enables Open in Lab
+  await page.locator("#trainer-stop").click();
+  await expect(page.locator("#trainer-stop")).toBeDisabled({ timeout: 20_000 });
+  await expect(page.locator("#trainer-pause")).toBeDisabled();
+  await expect(page.locator(".trainer-checkpoint-card")).toHaveCount(1);
+  await expect(page.locator(".trainer-checkpoint-card")).toContainText(
+    "Woven Cobalt",
+  );
+  await expect(page.locator("#trainer-open-lab")).toBeEnabled();
+
+  // Open trained checkpoint directly in Lab -> Neural Growth
+  await page.locator("#trainer-open-lab").click();
+  await expect(page.locator("#view-lab")).toBeVisible();
+  await expect(page.locator("#model-select")).toHaveValue("neural-growth");
+  await expect(page.getByLabel("PATTERN", { exact: true })).toHaveValue(
+    /^custom:woven-cobalt-/,
+  );
+  await expect(page.locator("#step-growth")).toBeEnabled();
+});
+
+test("Texture Trainer surfaces clean offline error for MobileNet feature extractor", async ({
+  page,
+}) => {
+  await page.route("https://storage.googleapis.com/**", (route) =>
+    route.abort("failed"),
+  );
+  await page.locator('[data-view="experiments"]').click();
+  await page
+    .locator("#trainer-image-upload")
+    .setInputFiles(await textureImageFile(page, 256, 256));
+  await page.locator("#trainer-grid-size").selectOption("48");
+  await page.locator("#trainer-loss-engine").selectOption("mobilenet");
+  await page.locator("#trainer-start").click();
+  await expect(page.locator("#trainer-stat-status")).toHaveText("Error", {
+    timeout: 15_000,
+  });
+  await expect(page.locator("#trainer-status")).toContainText(
+    "Could not download MobileNetV1",
   );
 });
 

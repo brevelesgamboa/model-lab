@@ -436,7 +436,9 @@ function openCheckpointInLab(record) {
   modelParameterState.set("neural-growth", deepClone(next));
   growth.onParameterChange("pattern", patternId);
   navigate("lab");
-  selectModel("neural-growth");
+  if (selectModel("neural-growth")) {
+    setAnimation(true, { log: false });
+  }
   setStatus(
     `${record.name || record.checkpoint?.name || "Custom NCA"} opened in Lab`,
   );

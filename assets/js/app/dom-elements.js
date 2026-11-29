@@ -191,6 +191,7 @@ export function collectElements() {
     trainerLossEngine: document.getElementById("trainer-loss-engine"),
     trainerEngineNote: document.getElementById("trainer-engine-note"),
     trainerStart: document.getElementById("trainer-start"),
+    trainerPause: document.getElementById("trainer-pause"),
     trainerStop: document.getElementById("trainer-stop"),
     trainerProgress: document.getElementById("trainer-progress"),
     trainerStatus: document.getElementById("trainer-status"),
@@ -206,6 +207,7 @@ export function collectElements() {
     trainerStatEngine: document.getElementById("trainer-stat-engine"),
     trainerStatStep: document.getElementById("trainer-stat-step"),
     trainerStatLoss: document.getElementById("trainer-stat-loss"),
+    trainerStatStepMs: document.getElementById("trainer-stat-step-ms"),
     trainerStatElapsed: document.getElementById("trainer-stat-elapsed"),
     trainerStatTensors: document.getElementById("trainer-stat-tensors"),
     trainerCheckpointsCount: document.getElementById(
