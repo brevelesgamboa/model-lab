@@ -1,5 +1,6 @@
 // CPU reference math and GPU passes for session-only Photo-Guided Growth.
 export const PHOTO_ANCHOR_MAX_BLEND = 0.16;
+export const PHOTO_GUIDE_INITIAL_ANCHOR = 0.24;
 const clamp01 = (value) =>
   Number.isFinite(Number(value)) ? Math.max(0, Math.min(1, Number(value))) : 0;
 const luminance = (rgb) => rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;

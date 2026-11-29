@@ -55,7 +55,7 @@ test("anchor blending clamps input, stays gentle, and separates shading from RGB
   near(photoAnchorBlend(100), 0.16);
   near(photoAnchorBlend(1), 0.16);
   near(photoAnchorBlend(0.5), 0.08);
-  assert.ok(photoAnchorBlend(0.22) > 0 && photoAnchorBlend(0.22) < 0.04);
+  assert.ok(photoAnchorBlend(0.24) > 0 && photoAnchorBlend(0.24) < 0.04);
   const rgb = [0.25, 0.4, 0.6],
     guide = [0.55, 0.5, 0.3];
   assert.deepEqual(blendPhotoAnchor(rgb, guide, 0), rgb);
@@ -146,12 +146,25 @@ test("model owns a bounded session image, reapplies contours, and clears anchor 
   assert.deepEqual(model.guidePhotoInfo, { width: 4096, height: 2048 });
   assert.equal(model.guidePhoto.width, 2048);
   assert.equal(model.guidePhoto.height, 1024);
-  assert.equal(model.parameters.photoAnchor, 0.22);
+  assert.equal(model.parameters.photoAnchor, 0.24);
   assert.equal(model._vitalityWatchdog.baselines.size, 0);
   model.onParameterChange("photoContourStrength", 0.3);
   assert.deepEqual(calls.at(-1), ["contours", 0.3]);
   assert.equal(model.seedGuidePhoto(), true);
   assert.equal(calls.at(-2)[1], model.guidePhoto);
+  model.onParameterChange("photoAnchor", 0.8);
+  model.seedGuidePhoto();
+  assert.equal(model.parameters.photoAnchor, 0.8, "re-seeding retains the user's anchor");
+  const replaced = model.guidePhoto;
+  model.setGuidePhoto({ width: 640, height: 480 });
+  assert.equal(model.parameters.photoAnchor, 0.24, "a new upload starts at 24%");
+  assert.equal(replaced.width, 1, "replacing a photo releases its session canvas");
+  assert.deepEqual(model.guidePhotoInfo, { width: 640, height: 480 });
+  assert.deepEqual(
+    Object.keys(sanitizeParameters(model, model.parameters)).filter((key) => /photo|guide/i.test(key)),
+    ["photoAnchor", "photoAnchorMode", "photoContourStrength"],
+    "saved parameters contain only photo controls, never the session image",
+  );
   const source = model.guidePhoto;
   model.clearGuidePhoto();
   assert.equal(model.guidePhoto, null);

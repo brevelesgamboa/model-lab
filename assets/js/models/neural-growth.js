@@ -4,7 +4,10 @@ import { detectCapabilities } from "../core/quality.js";
 import { validateCheckpoint } from "./neural-growth/reference.js";
 import { ELIGIBLE_TILE_MINIMUM } from "./neural-growth/vitality-probe.js";
 import { TextureNcaRuntime, clampGeometryTwist } from "./neural-growth/runtime.js";
-import { photoSourceSize } from "./neural-growth/photo-guide.js";
+import {
+  PHOTO_GUIDE_INITIAL_ANCHOR,
+  photoSourceSize,
+} from "./neural-growth/photo-guide.js";
 import {
   DEFAULT_PATTERN,
   PATTERNS,
@@ -1460,7 +1463,7 @@ export class NeuralGrowthModel {
     this._guidePhoto = source;
     this._guidePhotoInfo = { width, height };
     if (previous) previous.width = previous.height = 1;
-    if (!(this._parameters.photoAnchor > 0)) this._parameters.photoAnchor = 0.22;
+    this._parameters.photoAnchor = PHOTO_GUIDE_INITIAL_ANCHOR;
     this._afterPhotoEdit();
     return this._guidePhotoInfo;
   }

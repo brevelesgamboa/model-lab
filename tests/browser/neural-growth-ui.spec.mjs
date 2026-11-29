@@ -3463,9 +3463,36 @@ test("Photo Guide uploads, seeds correctly oriented RGB, anchors growth, and cle
   await page.locator("#growth-photo-upload").setInputFiles(await photoGuideFile(page));
   await expect(page.locator("#growth-photo-status")).toContainText("Photo Guide active");
   await expect(page.locator("#growth-photo-meta")).toHaveText("240 × 120 px · this session");
-  await expect(page.getByLabel("PHOTO ANCHOR exact value", { exact: true })).toHaveValue("0.22");
+  await expect(page.getByLabel("PHOTO ANCHOR exact value", { exact: true })).toHaveValue("0.24");
   await expect(page.locator("#growth-photo-clear")).toBeEnabled();
   expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  const photoPasses = await page.evaluate(() => {
+    const runtime = window.__growthRuntime;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    runtime.draw(canvas, { palette: "native", palettePhase: 0, displayFilter: "crisp", zoom: 1, echoDecay: 0, preserveEchoHistory: true });
+    const context = canvas.getContext("2d");
+    const displayed = [[32, 32], [96, 32], [32, 96], [96, 96]].map(([x, y]) =>
+      Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3), (channel) => channel > 100 ? 255 : 0),
+    );
+    const gl = runtime.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, runtime.orientation.framebuffer);
+    const contour = (x, y) => {
+      const pixel = new Uint8Array(4);
+      gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return { x: pixel[0] / 127.5 - 1, y: pixel[1] / 127.5 - 1, weight: pixel[2] / 255 };
+    };
+    return { displayed, vertical: contour(64, 96), horizontal: contour(32, 64), flat: contour(32, 96), error: gl.getError() };
+  });
+  expect(photoPasses.displayed).toEqual([[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]]);
+  expect(Math.abs(photoPasses.vertical.x)).toBeLessThan(0.02);
+  expect(Math.abs(photoPasses.vertical.y)).toBeGreaterThan(0.98);
+  expect(photoPasses.vertical.weight).toBeGreaterThan(0.5);
+  expect(Math.abs(photoPasses.horizontal.x)).toBeGreaterThan(0.98);
+  expect(Math.abs(photoPasses.horizontal.y)).toBeLessThan(0.02);
+  expect(photoPasses.horizontal.weight).toBeGreaterThan(0.5);
+  expect(photoPasses.flat.weight).toBe(0);
+  expect(photoPasses.error).toBe(0);
   await page.getByLabel("PHOTO ANCHOR exact value", { exact: true }).fill("0.8");
   await page.getByRole("button", { name: "Shading Only", exact: true }).click();
   await expect(page.getByRole("button", { name: "Shading Only", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -3519,15 +3546,18 @@ test("photo guide survives checkpoint, grid and restart changes with GPU-only an
     target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
   }, file.buffer.toString("base64"));
   await expect(page.locator("#growth-photo-clear")).toBeEnabled();
+  await page.getByLabel("PHOTO ANCHOR exact value", { exact: true }).fill("0.6");
   await page.evaluate(() => { window.__previousPhotoRuntime = window.__growthRuntime; window.__cachedGuidePhoto = window.__vitalityModel.guidePhoto; });
   await page.getByLabel("PATTERN", { exact: true }).selectOption("membrane-field");
   await expect.poll(() => page.evaluate(() => window.__vitalityModel.activePattern)).toBe("membrane-field");
+  await expect(page.getByLabel("PHOTO ANCHOR exact value", { exact: true })).toHaveValue("0.6");
   expect(await page.evaluate(() => window.__previousPhotoRuntime.disposed && window.__previousPhotoRuntime.guideTexture === null)).toBe(true);
   expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
   await page.getByLabel("SIMULATION GRID", { exact: true }).selectOption("128");
   await expect(page.locator("#growth-status")).toHaveAttribute("data-size", "128");
   expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
   expect(await page.evaluate(() => window.__growthRuntime.guideTexture.width === 128 && window.__vitalityModel.guidePhoto === window.__cachedGuidePhoto)).toBe(true);
+  await expect(page.getByLabel("PHOTO ANCHOR exact value", { exact: true })).toHaveValue("0.6");
   await page.locator("#restart-growth").click();
   expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
   // A zero-delta checkpoint isolates UPDATE math. It must leave all nine hidden
