@@ -4,6 +4,7 @@ import { detectCapabilities } from "../core/quality.js";
 import { validateCheckpoint } from "./neural-growth/reference.js";
 import { ELIGIBLE_TILE_MINIMUM } from "./neural-growth/vitality-probe.js";
 import { TextureNcaRuntime, clampGeometryTwist } from "./neural-growth/runtime.js";
+import { photoSourceSize } from "./neural-growth/photo-guide.js";
 import {
   DEFAULT_PATTERN,
   PATTERNS,
@@ -85,6 +86,8 @@ export class NeuralGrowthModel {
     this._requestedPattern = DEFAULT_PATTERN;
     this._loadingPattern = false;
     this._runtime = null;
+    this._guidePhoto = null;
+    this._guidePhotoInfo = null;
     this._needsRuntime = false;
     this._pending = null;
     this._abort = null;
@@ -318,6 +321,35 @@ export class NeuralGrowthModel {
             text: "Accelerated update rate. Fast visual transitions.",
           };
         },
+      },
+      {
+        key: "photoAnchor",
+        label: "PHOTO ANCHOR",
+        type: "range",
+        min: 0, max: 1, step: 0.01, default: 0,
+        format: "percent",
+        help: "Softly restores the photo's form as the cells grow. Higher values retain more of the reference.",
+      },
+      {
+        key: "photoAnchorMode",
+        label: "ANCHOR MODE",
+        type: "select",
+        default: "color",
+        segmented: true,
+        options: [
+          { value: "color", label: "Color + Form" },
+          { value: "luminance", label: "Shading Only" },
+        ],
+        help: "Color + Form follows the photo's colors. Shading Only retains the checkpoint's palette.",
+      },
+      {
+        key: "photoContourStrength",
+        label: "CONTOUR FLOW",
+        type: "range",
+        min: 0, max: 1, step: 0.01, default: 0.65,
+        format: "percent",
+        modulation: false,
+        help: "Guides directional growth along the photo's edges. Flat areas remain free to grow.",
       },
       {
         key: "simulationSize",
@@ -1407,6 +1439,59 @@ export class NeuralGrowthModel {
   get parameters() {
     return this._parameters;
   }
+  get guidePhoto() { return this._guidePhoto; }
+  get guidePhotoInfo() { return this._guidePhotoInfo; }
+
+  setGuidePhoto(imageSource) {
+    const { width, height } = photoSourceSize(imageSource);
+    const source = document.createElement("canvas");
+    // Bound session memory while retaining enough detail for the largest grid.
+    const scale = Math.min(1, 2048 / Math.max(width, height));
+    source.width = Math.max(1, Math.round(width * scale));
+    source.height = Math.max(1, Math.round(height * scale));
+    const context = source.getContext("2d", { alpha: false });
+    if (!context) throw new Error("Could not prepare the Photo Guide image.");
+    context.drawImage(imageSource, 0, 0, source.width, source.height);
+    const previous = this._guidePhoto;
+    if (this._runtime && !this._needsRuntime) {
+      this._runtime.seedFromPhoto(source, { mode: this._parameters.photoAnchorMode });
+      this._runtime.applyPhotoContours(this._parameters.photoContourStrength);
+    }
+    this._guidePhoto = source;
+    this._guidePhotoInfo = { width, height };
+    if (previous) previous.width = previous.height = 1;
+    if (!(this._parameters.photoAnchor > 0)) this._parameters.photoAnchor = 0.22;
+    this._afterPhotoEdit();
+    return this._guidePhotoInfo;
+  }
+
+  seedGuidePhoto() {
+    if (!this._guidePhoto || !this._runtime) return false;
+    this._runtime.seedFromPhoto(this._guidePhoto, { mode: this._parameters.photoAnchorMode });
+    this._runtime.applyPhotoContours(this._parameters.photoContourStrength);
+    this._afterPhotoEdit();
+    return true;
+  }
+
+  clearGuidePhoto() {
+    this._runtime?.clearGuidePhoto();
+    if (this._guidePhoto) this._guidePhoto.width = this._guidePhoto.height = 1;
+    this._guidePhoto = null;
+    this._guidePhotoInfo = null;
+    this._parameters.photoAnchor = 0;
+    this._afterPhotoEdit();
+  }
+
+  _afterPhotoEdit() {
+    this._queuedDisturbances = [];
+    this.cancelAudio({ all: true, reason: "photo-guide-edited" });
+    this._resetVitality();
+    // A different photographic reference needs its own health baseline.
+    this._vitalityWatchdog.baselines.clear();
+    this._vitalityWatchdog.suspend();
+    this._lastTick = null;
+    this._accumulator = 0;
+  }
   get technicalInfo() {
     return this._getPattern(this._activePattern || DEFAULT_PATTERN)
       .technicalInfo;
@@ -1751,6 +1836,15 @@ export class NeuralGrowthModel {
   }
 
   onParameterChange(key, value) {
+    if (["photoAnchor", "photoContourStrength", "photoAnchorMode"].includes(key)) {
+      value = sanitizeParameters(this, { [key]: value })[key];
+      this.noteManualControlEdit();
+      const changed = this._parameters[key] !== value;
+      this._parameters[key] = value;
+      if (key === "photoContourStrength" && changed && this._guidePhoto)
+        this._runtime?.applyPhotoContours(value);
+      return true;
+    }
     if (
       key !== "automaticRecovery" &&
       (key !== "pattern" || value !== this._requestedPattern)
@@ -1919,7 +2013,7 @@ export class NeuralGrowthModel {
           (this._runtime.steps || 0) > 0,
         );
         if (
-          isGridResize &&
+          isGridResize && !this._guidePhoto &&
           typeof this._runtime.readState === "function" &&
           typeof candidate.writeState === "function"
         ) {
@@ -1937,6 +2031,10 @@ export class NeuralGrowthModel {
           } catch (_) {
             // Retain fresh seed state if state reading or writing throws
           }
+        }
+        if (this._guidePhoto) {
+          candidate.seedFromPhoto(this._guidePhoto, { mode: parameters.photoAnchorMode });
+          candidate.applyPhotoContours(parameters.photoContourStrength);
         }
         const preview = document.createElement("canvas");
         preview.width = canvas.width;
@@ -1982,6 +2080,8 @@ export class NeuralGrowthModel {
         this._lastTick = null;
         this._accumulator = 0;
       }
+      if (this._guidePhoto && this._parameters.photoContourStrength !== parameters.photoContourStrength)
+        this._runtime.applyPhotoContours(parameters.photoContourStrength);
       this._parameters = parameters;
       runtimeOperation = true;
       // Configure without GPU work or advancing the paused simulation.
@@ -2111,6 +2211,8 @@ export class NeuralGrowthModel {
       resonance: this._getResonanceConfig(),
       foldCount: parameters.foldCount,
       latentMomentum: parameters.latentMomentum,
+      photoAnchor: parameters.photoAnchor,
+      photoAnchorMode: parameters.photoAnchorMode,
     };
   }
 
@@ -2838,6 +2940,9 @@ export class NeuralGrowthModel {
     this._disposed = true;
     this._runtime?.dispose();
     this._runtime = null;
+    if (this._guidePhoto) this._guidePhoto.width = this._guidePhoto.height = 1;
+    this._guidePhoto = null;
+    this._guidePhotoInfo = null;
     this._checkpoints.clear();
     this._customPatterns.clear();
   }

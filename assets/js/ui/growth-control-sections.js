@@ -9,6 +9,11 @@ export const GROWTH_BRUSH_KEYS = Object.freeze([
 export const GROWTH_CONTROL_SECTIONS = Object.freeze([
   { id: "pattern", label: "Pattern", keys: ["pattern", "seed", "growthSpeed"] },
   {
+    id: "photo-guide",
+    label: "Photo Guide",
+    keys: ["photoAnchor", "photoAnchorMode", "photoContourStrength"],
+  },
+  {
     id: "geometry",
     label: "Geometry",
     keys: [

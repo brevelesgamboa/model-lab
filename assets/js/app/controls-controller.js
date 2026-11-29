@@ -282,6 +282,9 @@ export function createControlsController({
     if (elements.growthTools && elements.advancedControls) {
       elements.advancedControls.before(elements.growthTools);
     }
+    if (elements.growthPhotoTools && elements.advancedControls) {
+      elements.advancedControls.before(elements.growthPhotoTools);
+    }
     elements.parameterControls.replaceChildren();
     controlElements.clear();
     presetSelect = null;
@@ -327,6 +330,7 @@ export function createControlsController({
       }
       if (currentModel.id === "neural-growth") {
         sectionContents.get("pattern")?.append(elements.growthTools);
+        sectionContents.get("photo-guide")?.append(elements.growthPhotoTools);
       }
     }
 
@@ -552,8 +556,33 @@ export function createControlsController({
           onValue(definition, val);
           guidance.update(val);
         });
-        block.append(label, select, guidance.container);
-        controlElements.set(definition.key, { definition, select, guidance });
+        let syncSegments;
+        if (definition.segmented) {
+          select.hidden = true;
+          const group = document.createElement("div");
+          group.className = "segmented-control";
+          group.setAttribute("role", "group");
+          group.setAttribute("aria-label", definition.label);
+          const buttons = definition.options.map((entry) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = entry.label;
+            button.addEventListener("click", () => {
+              onValue(definition, entry.value);
+              syncSegments(entry.value);
+            });
+            group.append(button);
+            return button;
+          });
+          syncSegments = (value) => buttons.forEach((button, index) => {
+            button.setAttribute("aria-pressed", String(definition.options[index].value === value));
+          });
+          syncSegments(currentParameters[definition.key]);
+          block.append(label, group, select, guidance.container);
+        } else {
+          block.append(label, select, guidance.container);
+        }
+        controlElements.set(definition.key, { definition, select, guidance, syncSegments });
       } else if (definition.type === "toggle") {
         const toggle = document.createElement("input");
         toggle.type = "checkbox";
@@ -757,6 +786,7 @@ export function createControlsController({
         control.toggle.checked = value === true;
       } else if (control.select) {
         control.select.value = String(value);
+        control.syncSegments?.(value);
       } else if (control.pickerInput) {
         control.pickerInput.value = String(value);
         control.hexInput.value = String(value).toUpperCase();

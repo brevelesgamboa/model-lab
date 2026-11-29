@@ -167,6 +167,29 @@
                   ></p>
                 </section>
 
+                <div id="growth-photo-tools" class="growth-photo-tools" hidden>
+                  <div id="growth-photo-drop" class="growth-photo-drop">
+                    <label class="mini-button" for="growth-photo-upload">Upload Photo</label>
+                    <input
+                      id="growth-photo-upload"
+                      class="visually-hidden"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      aria-label="Photo Guide image"
+                    />
+                    <span>or drop PNG, JPG, WebP</span>
+                  </div>
+                  <div id="growth-photo-loaded" class="growth-photo-loaded" hidden>
+                    <canvas id="growth-photo-thumbnail" width="64" height="64" aria-label="Loaded Photo Guide thumbnail"></canvas>
+                    <span id="growth-photo-meta"></span>
+                  </div>
+                  <div class="growth-photo-actions">
+                    <button id="growth-photo-reseed" class="mini-button" type="button" disabled>Re-seed Photo</button>
+                    <button id="growth-photo-clear" class="mini-button" type="button" disabled>Clear Photo</button>
+                  </div>
+                  <p id="growth-photo-status" class="field__help" role="status">Load a photo to guide living texture growth.</p>
+                </div>
+
                 <div id="fractal-tools" class="fractal-tools" hidden>
                   <div class="fractal-explore-actions">
                     <span id="explore-hint" class="explore-hint hidden"

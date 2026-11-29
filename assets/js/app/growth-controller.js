@@ -6,6 +6,7 @@ import {
 import { renderModelTechnicalInfo } from "./controls-controller.js";
 import { PATTERNS } from "../models/neural-growth/patterns.js";
 import { createGrowthVitalityHud } from "../ui/growth-vitality-hud.js";
+import { drawPhotoCover } from "../models/neural-growth/photo-guide.js";
 
 const FAVORITES_KEY = "latent-field:growth-favorites";
 const RECENTS_KEY = "latent-field:growth-recents";
@@ -82,6 +83,9 @@ export function createGrowthController({
   let pointerId = null;
   let pointerModel = null;
   let lastInfo = null;
+  let photoLoading = false;
+  let photoRevision = 0;
+  let lastPhoto = null;
   const listeners = [];
   const activeModel = () =>
     getView() === "lab" && getModel()?.id === "neural-growth"
@@ -437,6 +441,21 @@ export function createGrowthController({
     vitalityHud.update();
     const model = activeModel();
     elements.growthTools.hidden = !model;
+    if (elements.growthPhotoTools) elements.growthPhotoTools.hidden = !model;
+    if (elements.growthPhotoUpload)
+      elements.growthPhotoUpload.disabled = busy || photoLoading || !model?.ready;
+    const photo = model?.guidePhoto;
+    if (elements.growthPhotoLoaded) elements.growthPhotoLoaded.hidden = !photo;
+    if (elements.growthPhotoReseed) elements.growthPhotoReseed.disabled = busy || photoLoading || !photo || !model?.ready;
+    if (elements.growthPhotoClear) elements.growthPhotoClear.disabled = busy || photoLoading || !photo;
+    if (photo !== lastPhoto) {
+      lastPhoto = photo;
+      if (photo && elements.growthPhotoThumbnail) drawPhotoCover(elements.growthPhotoThumbnail, photo);
+      if (elements.growthPhotoMeta) {
+        const info = model?.guidePhotoInfo;
+        elements.growthPhotoMeta.textContent = info ? `${info.width} × ${info.height} px · this session` : "";
+      }
+    }
     if (elements.growthCanvasTools) {
       setBrushRailVisible(elements.growthCanvasTools, Boolean(model));
       if (model) {
@@ -566,8 +585,8 @@ export function createGrowthController({
     if (pause) setAnimation(false);
     update();
     try {
-      await withExclusiveCompute(() => {
-        if (activeModel() === model) operation(model);
+      await withExclusiveCompute(async () => {
+        if (activeModel() === model) await operation(model);
       });
       if (activeModel() === model) await render({ forceAnalysis: true });
     } catch (error) {
@@ -728,6 +747,69 @@ export function createGrowthController({
     target.addEventListener(type, callback);
     listeners.push(() => target.removeEventListener(type, callback));
   }
+
+  function photoStatus(message) {
+    if (elements.growthPhotoStatus) elements.growthPhotoStatus.textContent = message;
+  }
+
+  async function loadGuidePhoto(file) {
+    const model = activeModel();
+    if (!file || !model?.ready || busy || photoLoading) return;
+    const revision = ++photoRevision;
+    photoLoading = true;
+    update();
+    let decoded = null;
+    let objectUrl = null;
+    try {
+      if (!["image/png", "image/jpeg", "image/webp"].includes(file.type))
+        throw new Error("Choose a PNG, JPG, or WebP image.");
+      if (file.size > 20 * 1024 * 1024) throw new Error("Choose an image smaller than 20 MB.");
+      photoStatus("Loading photo…");
+      if (typeof createImageBitmap === "function") {
+        decoded = await createImageBitmap(file);
+      } else {
+        objectUrl = URL.createObjectURL(file);
+        decoded = new Image();
+        decoded.src = objectUrl;
+        await decoded.decode();
+      }
+      if (revision !== photoRevision || activeModel() !== model) return;
+      await act((current) => {
+        current.setGuidePhoto(decoded);
+        onParameterChange?.("photoAnchor", current.parameters.photoAnchor);
+        photoStatus("Photo Guide active. Adjust Anchor and Contour Flow, or press CLOCK to grow.");
+      });
+    } catch (error) {
+      photoStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      decoded?.close?.();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      photoLoading = false;
+      if (elements.growthPhotoUpload) elements.growthPhotoUpload.value = "";
+      update();
+    }
+  }
+
+  listen(elements.growthPhotoUpload, "change", () => loadGuidePhoto(elements.growthPhotoUpload.files?.[0]));
+  listen(elements.growthPhotoReseed, "click", () => act((model) => {
+    model.seedGuidePhoto();
+    photoStatus("Photo re-seeded. The guide and contour flow are active.");
+  }));
+  listen(elements.growthPhotoClear, "click", () => act((model) => {
+    model.clearGuidePhoto();
+    onParameterChange?.("photoAnchor", 0);
+    photoStatus("Photo cleared. Growth continues freely.");
+  }));
+  for (const type of ["dragenter", "dragover"]) listen(elements.growthPhotoDrop, type, (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    elements.growthPhotoDrop.classList.add("is-dragging");
+  });
+  for (const type of ["dragleave", "drop"]) listen(elements.growthPhotoDrop, type, (event) => {
+    event.preventDefault();
+    elements.growthPhotoDrop.classList.remove("is-dragging");
+    if (type === "drop") void loadGuidePhoto(event.dataTransfer?.files?.[0]);
+  });
 
   listen(elements.stepGrowth, "click", () =>
     act((model) => model.step(), { pause: true }),
@@ -1002,6 +1084,6 @@ export function createGrowthController({
     schedulePausedRender,
     onAudioFrame,
     openGallery,
-    dispose: () => { vitalityHud.dispose(); listeners.forEach((remove) => remove()); },
+    dispose: () => { photoRevision++; vitalityHud.dispose(); listeners.forEach((remove) => remove()); },
   };
 }

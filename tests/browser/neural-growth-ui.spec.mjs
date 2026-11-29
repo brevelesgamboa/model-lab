@@ -210,6 +210,7 @@ test("growth sections default to Pattern and keep brush settings in the right ra
   await selectGrowth(page, { expandSections: false });
   await expect(page.locator(".control-section > summary")).toHaveText([
     "Pattern",
+    "Photo Guide",
     "Geometry",
     "Temporal",
     "Display",
@@ -3427,3 +3428,172 @@ for (const pattern of ["mixed4c-439", "membrane-field"]) {
     }
   });
 }
+
+async function photoGuideFile(page) {
+  const dataUrl = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 240; canvas.height = 120;
+    const ctx = canvas.getContext("2d");
+    for (const [color, x, y] of [["#ff0000", 0, 0], ["#00ff00", 120, 0], ["#0000ff", 0, 60], ["#ffffff", 120, 60]]) {
+      ctx.fillStyle = color; ctx.fillRect(x, y, 120, 60);
+    }
+    return canvas.toDataURL("image/png");
+  });
+  return { name: "photo-guide.png", mimeType: "image/png", buffer: Buffer.from(dataUrl.split(",")[1], "base64") };
+}
+
+async function photoSeedSamples(page) {
+  return page.evaluate(() => {
+    const runtime = window.__growthRuntime, data = runtime.readState(), size = runtime.size;
+    return [[0.25, 0.75], [0.75, 0.75], [0.25, 0.25], [0.75, 0.25]].map(([x, y]) => {
+      const offset = (Math.floor(y * size) * size + Math.floor(x * size)) * 12;
+      return Array.from(data.slice(offset, offset + 3));
+    });
+  });
+}
+
+const PHOTO_SEED_QUADRANTS = [[191, 63, 63], [63, 191, 63], [63, 63, 191], [191, 191, 191]];
+
+test("Photo Guide uploads, seeds correctly oriented RGB, anchors growth, and clears without losing brush grooming", async ({ page }) => {
+  await observeVitalityModel(page);
+  await selectGrowth(page);
+  await page.getByLabel("SIMULATION GRID", { exact: true }).selectOption("128");
+  await expect(page.locator("#growth-status")).toHaveAttribute("data-size", "128");
+  await expect(page.locator("#growth-photo-reseed")).toBeDisabled();
+  await page.locator("#growth-photo-upload").setInputFiles(await photoGuideFile(page));
+  await expect(page.locator("#growth-photo-status")).toContainText("Photo Guide active");
+  await expect(page.locator("#growth-photo-meta")).toHaveText("240 × 120 px · this session");
+  await expect(page.getByLabel("PHOTO ANCHOR exact value", { exact: true })).toHaveValue("0.22");
+  await expect(page.locator("#growth-photo-clear")).toBeEnabled();
+  expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  await page.getByLabel("PHOTO ANCHOR exact value", { exact: true }).fill("0.8");
+  await page.getByRole("button", { name: "Shading Only", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Shading Only", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const before = await state(page);
+  await page.locator("#step-growth").click();
+  await expect.poll(() => state(page)).not.toEqual(before);
+  const guideState = await page.evaluate(() => {
+    const runtime = window.__growthRuntime;
+    return { anchor: runtime.photoAnchor, mode: runtime.photoAnchorMode, guide: Boolean(runtime.guideTexture), error: runtime.gl.getError() };
+  });
+  expect(guideState).toEqual({ anchor: 0.8, mode: "luminance", guide: true, error: 0 });
+  await page.locator("#growth-photo-reseed").click();
+  await expect(page.locator("#growth-photo-status")).toContainText("Photo re-seeded");
+  expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  await page.getByLabel("CONTOUR FLOW exact value", { exact: true }).fill("0.35");
+  expect(await page.evaluate(() => window.__growthRuntime.photoContourStrength)).toBe(0.35);
+  // The brush edits its own field; clearing the reference must restore it exactly.
+  const grooming = await page.evaluate(() => {
+    const runtime = window.__growthRuntime, gl = runtime.gl;
+    runtime.disturb(32, 32, 12, "groom", { strokeAngle: 0.4 });
+    const target = runtime._manualOrientation;
+    const data = new Uint8Array(target.width * target.height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    gl.readPixels(0, 0, target.width, target.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    window.__photoManualBytes = data;
+    return data.some((value, index) => index % 4 === 2 && value > 0);
+  });
+  expect(grooming).toBe(true);
+  await page.locator("#growth-photo-clear").click();
+  await expect(page.locator("#growth-photo-loaded")).toBeHidden();
+  await expect(page.getByLabel("PHOTO ANCHOR exact value", { exact: true })).toHaveValue("0");
+  expect(await page.evaluate(() => {
+    const runtime = window.__growthRuntime, gl = runtime.gl, target = runtime.orientation;
+    const data = new Uint8Array(target.width * target.height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    gl.readPixels(0, 0, target.width, target.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    return !runtime.guideTexture && !runtime._manualOrientation && data.every((value, index) => value === window.__photoManualBytes[index]);
+  })).toBe(true);
+});
+
+test("photo guide survives checkpoint, grid and restart changes with GPU-only anchoring and normal Lab tools", async ({ page }) => {
+  test.setTimeout(60_000);
+  await observeVitalityModel(page);
+  await selectGrowth(page);
+  const file = await photoGuideFile(page);
+  // Exercise the drop target with an actual browser File.
+  await page.locator("#growth-photo-drop").evaluate((target, base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], "dropped.png", { type: "image/png" }));
+    target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  }, file.buffer.toString("base64"));
+  await expect(page.locator("#growth-photo-clear")).toBeEnabled();
+  await page.evaluate(() => { window.__previousPhotoRuntime = window.__growthRuntime; window.__cachedGuidePhoto = window.__vitalityModel.guidePhoto; });
+  await page.getByLabel("PATTERN", { exact: true }).selectOption("membrane-field");
+  await expect.poll(() => page.evaluate(() => window.__vitalityModel.activePattern)).toBe("membrane-field");
+  expect(await page.evaluate(() => window.__previousPhotoRuntime.disposed && window.__previousPhotoRuntime.guideTexture === null)).toBe(true);
+  expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  await page.getByLabel("SIMULATION GRID", { exact: true }).selectOption("128");
+  await expect(page.locator("#growth-status")).toHaveAttribute("data-size", "128");
+  expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  expect(await page.evaluate(() => window.__growthRuntime.guideTexture.width === 128 && window.__vitalityModel.guidePhoto === window.__cachedGuidePhoto)).toBe(true);
+  await page.locator("#restart-growth").click();
+  expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  // A zero-delta checkpoint isolates UPDATE math. It must leave all nine hidden
+  // channels alone and preserve byte-identical output when anchoring is disabled.
+  const math = await page.evaluate(async () => {
+    const { TextureNcaRuntime } = await import("/assets/js/models/neural-growth/runtime.js");
+    const { blendPhotoAnchor } = await import("/assets/js/models/neural-growth/photo-guide.js");
+    const current = window.__growthRuntime;
+    const model = { ...current.model, layers: current.model.layers.map((layer) => ({ ...layer, weights: new Uint8Array(layer.weights.length).fill(127) })) };
+    const control = new TextureNcaRuntime({ model, size: 128, seed: 71 });
+    const guided = new TextureNcaRuntime({ model, size: 128, seed: 71 });
+    try {
+      guided.seedFromPhoto(window.__cachedGuidePhoto, { noiseStd: 0 });
+      const initial = new Uint8Array(128 * 128 * 12).fill(127);
+      const offset = (96 * 128 + 32) * 12; // top-left red quadrant
+      initial.set([111, 127, 143], offset);
+      const run = (anchor, mode) => {
+        control.restart(71); control.writeState(initial);
+        guided.restart(71); guided.writeState(initial);
+        control.step(1, { photoAnchor: anchor });
+        guided.step(1, { photoAnchor: anchor, photoAnchorMode: mode });
+        return [control.readState(), guided.readState()];
+      };
+      const [a, b] = run(0, "color");
+      const zero = a.every((value, index) => value === b[index]);
+      const [without, color] = run(1, "color");
+      const [, shading] = run(1, "luminance");
+      const mask = guided.getLastUpdateMask();
+      let checked = 0, hiddenUnchanged = true, maxError = 0;
+      for (let cell = 0; cell < mask.length; cell++) {
+        for (let c = 3; c < 12; c++) hiddenUnchanged &&= color[cell * 12 + c] === initial[cell * 12 + c] && shading[cell * 12 + c] === initial[cell * 12 + c];
+        if (!mask[cell]) continue;
+        const x = cell % 128, y = Math.floor(cell / 128);
+        if (x < 8 || x >= 56 || y < 72 || y >= 120) continue;
+        const rgb = Array.from(initial.slice(cell * 12, cell * 12 + 3), (byte) => (byte - 127) * 2 / 255 + 0.5);
+        for (const [mode, output] of [["color", color], ["luminance", shading]]) {
+          const expected = blendPhotoAnchor(rgb, [1, 0, 0], 1, mode);
+          expected.forEach((channel, c) => { maxError = Math.max(maxError, Math.abs(output[cell * 12 + c] - Math.round((channel * 2 - 1) * 255 / 4 + 127))); });
+        }
+        checked++;
+      }
+      return { zero, hiddenUnchanged, maxError, checked, unanchored: without.every((value, index) => value === initial[index]) };
+    } finally { control.dispose(); guided.dispose(); window.__growthRuntime = current; }
+  });
+  expect(math.zero).toBe(true);
+  expect(math.unanchored).toBe(true);
+  expect(math.hiddenUnchanged).toBe(true);
+  expect(math.checked).toBeGreaterThan(100);
+  expect(math.maxError).toBeLessThanOrEqual(1);
+  await page.getByLabel("COORDINATE GEOMETRY", { exact: true }).selectOption("spiral");
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("d");
+  await expect(page.locator("#growth-vitality-diagnostics")).toBeVisible();
+  const canvasBeforeExport = await state(page);
+  await page.locator("#save-image").click();
+  await page.locator('input[name="export-resolution"][value="current"]').check();
+  const download = page.waitForEvent("download");
+  await page.locator("#export-modal-confirm").click();
+  expect((await download).suggestedFilename()).toMatch(/\.png$/);
+  expect(await state(page)).toEqual(canvasBeforeExport);
+  await page.locator("#toggle-fullscreen").click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe("output-panel");
+  expect(await page.evaluate(() => Boolean(window.__growthRuntime.guideTexture))).toBe(true);
+  await page.evaluate(() => document.exitFullscreen());
+  expect(await page.evaluate(() => JSON.stringify(window.__vitalityModel.parameters).includes("data:image"))).toBe(false);
+  await page.locator("#growth-photo-clear").click();
+  await expect(page.locator("#growth-photo-clear")).toBeDisabled();
+  await expect(page.locator("#growth-photo-status")).toContainText("Photo cleared");
+});

@@ -14,6 +14,13 @@ import {
 } from "./reference.js";
 import { ResonanceConfig } from "./resonance-config.js";
 import {
+  drawPhotoCover,
+  photoAnchorBlend,
+  PHOTO_SEED_GLSL,
+  PHOTO_CONTOURS_GLSL,
+  PHOTO_ANCHOR_GLSL,
+} from "./photo-guide.js";
+import {
   MOTION_GRID_SIZE,
   limitMotionField,
   motionFieldStats,
@@ -321,6 +328,10 @@ void main() {
 
 const UPDATE = `${PREFIX}
 uniform sampler2D u_state;
+uniform sampler2D u_guideTex;
+uniform int u_hasGuide;
+uniform float u_photoAnchor;
+uniform int u_photoAnchorMode;
 uniform sampler2D u_delta;
 uniform sampler2D u_inverse;
 uniform sampler2D u_barrier;
@@ -373,6 +384,7 @@ void main() {
   if (group > 0 && u_resonanceFeedback > 0.0001) {
     targetState = mix(targetState, prevDecoded * u_latentDecay, u_resonanceFeedback);
   }
+  ${PHOTO_ANCHOR_GLSL}
   out_color = encodeState(clamp(targetState, -2.0, 2.0));
 }`;
 
@@ -1016,6 +1028,13 @@ export class TextureNcaRuntime {
     this._vitalityProbe = null;
     this._protectionTexture = null;
     this._protectionBytes = null;
+    this.guideTexture = null;
+    this._guideSource = null;
+    this._guideCanvas = null;
+    this._manualOrientation = null;
+    this.photoAnchor = 0;
+    this.photoAnchorMode = "color";
+    this.photoContourStrength = 0.65;
     this.disposed = false;
     this.lost = false;
     this.textures = [];
@@ -1261,6 +1280,8 @@ export class TextureNcaRuntime {
           "u_lockBarrier",
           "u_hasHistory",
           "u_hasIntent",
+          "u_hasGuide",
+          "u_photoAnchorMode",
           "u_hasRecoverySeed",
           "u_explicitDye",
           "u_automatic",
@@ -1316,7 +1337,9 @@ export class TextureNcaRuntime {
       this.nextBarrier,
       this.orientation,
       this.nextOrientation,
+      this._manualOrientation,
     ]) {
+      if (!buffer) continue;
       gl.bindFramebuffer(gl.FRAMEBUFFER, buffer.framebuffer);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -1334,6 +1357,109 @@ export class TextureNcaRuntime {
     }
     this.clearMotionField();
     this.steps = 0;
+    if (this._guideSource) {
+      this.seedFromPhoto(this._guideSource, { mode: this.photoAnchorMode });
+      this.applyPhotoContours(this.photoContourStrength);
+    }
+  }
+
+  _photoProgram(name, source) {
+    if (!this.program[name]) {
+      const handle = link(this.gl, source);
+      this.programs.push(handle);
+      this.program[name] = { handle, locations: new Map() };
+    }
+  }
+
+  seedFromPhoto(sourceImage, { mode = this.photoAnchorMode, noiseStd = 0.025 } = {}) {
+    this.assertActive();
+    const canvas = this._guideCanvas || document.createElement("canvas");
+    canvas.width = canvas.height = this.size;
+    drawPhotoCover(canvas, sourceImage);
+    if (!this.guideTexture) this.guideTexture = this.allocate(this.size, this.size, false);
+    const gl = this.gl;
+    const flip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    const premultiply = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
+    const colorspace = gl.getParameter(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL);
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, this.guideTexture.texture);
+      // DOM images start at the top left; simulation and VISUALIZE use bottom left.
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    } finally {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, colorspace);
+    }
+    this._guideCanvas = canvas;
+    this._guideSource = sourceImage;
+    this.photoAnchorMode = mode === "luminance" ? "luminance" : "color";
+    this._photoProgram("photoSeed", `${PREFIX}${PHOTO_SEED_GLSL}`);
+    const noise = Number.isFinite(Number(noiseStd)) ? Math.max(0, Math.min(0.1, Number(noiseStd))) : 0.025;
+    for (const target of [this.state, this.nextState]) {
+      this.run("photoSeed", target, { u_guideTex: this.guideTexture }, {
+        u_seedNoiseStd: noise,
+        u_stepSeed: this.seed | 0,
+      });
+    }
+    this.invalidateVitality();
+    this.clearEchoHistory();
+  }
+
+  clearEchoHistory() {
+    const gl = this.gl;
+    for (const target of this.echoTargets || []) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+  }
+
+  applyPhotoContours(strength = this.photoContourStrength) {
+    this.assertActive();
+    this.photoContourStrength = Number.isFinite(Number(strength)) ? Math.max(0, Math.min(1, Number(strength))) : 0;
+    if (!this.guideTexture) return;
+    this._photoProgram("photoContours", `${PREFIX}${ANGLE_GLSL}${PHOTO_CONTOURS_GLSL}`);
+    if (!this._manualOrientation) {
+      const effective = this.allocate(this.size, this.size, true);
+      this._manualOrientation = this.orientation;
+      this.orientation = effective;
+    }
+    this.run("photoContours", this.nextOrientation, {
+      u_guideTex: this.guideTexture,
+      u_manualOrientation: this._manualOrientation,
+    }, { u_contourStrength: this.photoContourStrength });
+    [this.orientation, this.nextOrientation] = [this.nextOrientation, this.orientation];
+  }
+
+  clearGuidePhoto() {
+    this.assertActive();
+    this._guideSource = null;
+    if (this._guideCanvas) this._guideCanvas.width = this._guideCanvas.height = 1;
+    this._guideCanvas = null;
+    if (this.guideTexture) this.releaseTarget(this.guideTexture);
+    this.guideTexture = null;
+    this.photoAnchor = 0;
+    if (this._manualOrientation) {
+      this.releaseTarget(this.orientation);
+      this.orientation = this._manualOrientation;
+      this._manualOrientation = null;
+    }
+    this.invalidateVitality();
+  }
+
+  _editOrientation(uniforms) {
+    this.run("orientation", this.nextOrientation, {
+      u_orientation: this._manualOrientation || this.orientation,
+    }, uniforms);
+    if (this._manualOrientation) {
+      [this._manualOrientation, this.nextOrientation] = [this.nextOrientation, this._manualOrientation];
+      this.applyPhotoContours();
+    } else {
+      [this.orientation, this.nextOrientation] = [this.nextOrientation, this.orientation];
+    }
   }
 
   step(
@@ -1350,9 +1476,13 @@ export class TextureNcaRuntime {
       resonance = this.resonance,
       foldCount = this.foldCount,
       latentMomentum = this.latentMomentum,
+      photoAnchor = this.photoAnchor,
+      photoAnchorMode = this.photoAnchorMode,
     } = {},
   ) {
     this.assertActive();
+    this.photoAnchor = Number.isFinite(Number(photoAnchor)) ? Math.max(0, Math.min(1, Number(photoAnchor))) : 0;
+    this.photoAnchorMode = photoAnchorMode === "luminance" ? "luminance" : "color";
     this.rotation = Number.isFinite(Number(rotation)) ? Number(rotation) : 0;
     this.topology = topology === "hexagonal" ? "hexagonal" : "square";
     this.coordinateTransform = coordinateTransform || "cartesian";
@@ -1442,6 +1572,7 @@ export class TextureNcaRuntime {
           u_delta: this.delta,
           u_inverse: this.inverseTexture,
           u_barrier: this.barrier,
+          u_guideTex: this.guideTexture || this.state,
         },
         {
           u_offset: this.lastOffset,
@@ -1450,6 +1581,9 @@ export class TextureNcaRuntime {
           u_noiseStrength: resUniforms?.noiseStrength ?? 0.0,
           u_latentMomentum: this.latentMomentum,
           u_stepSeed: resUniforms?.stepSeed ?? 0,
+          u_hasGuide: this.guideTexture ? 1 : 0,
+          u_photoAnchor: photoAnchorBlend(this.photoAnchor),
+          u_photoAnchorMode: this.photoAnchorMode === "luminance" ? 1 : 0,
         },
       );
       [this.state, this.nextState] = [this.nextState, this.state];
@@ -1598,46 +1732,22 @@ export class TextureNcaRuntime {
       return;
     }
     if (mode === "groom") {
-      this.run(
-        "orientation",
-        this.nextOrientation,
-        { u_orientation: this.orientation },
-        {
-          u_center: [x, y],
-          u_radius: radius,
-          u_strokeAngle: strokeAngle,
-          u_orientMode: 1,
-        },
-      );
-      [this.orientation, this.nextOrientation] = [
-        this.nextOrientation,
-        this.orientation,
-      ];
+      this._editOrientation({
+        u_center: [x, y], u_radius: radius,
+        u_strokeAngle: strokeAngle, u_orientMode: 1,
+      });
       return;
     }
     if (mode === "erase") {
       this.run(
-        "barrier",
-        this.nextBarrier,
-        { u_barrier: this.barrier },
+        "barrier", this.nextBarrier, { u_barrier: this.barrier },
         { u_center: [x, y], u_radius: radius, u_barrierMode: 0 },
       );
       [this.barrier, this.nextBarrier] = [this.nextBarrier, this.barrier];
-      this.run(
-        "orientation",
-        this.nextOrientation,
-        { u_orientation: this.orientation },
-        {
-          u_center: [x, y],
-          u_radius: radius,
-          u_strokeAngle: 0,
-          u_orientMode: 0,
-        },
-      );
-      [this.orientation, this.nextOrientation] = [
-        this.nextOrientation,
-        this.orientation,
-      ];
+      this._editOrientation({
+        u_center: [x, y], u_radius: radius,
+        u_strokeAngle: 0, u_orientMode: 0,
+      });
     }
     let modeCode = 0;
     let effectiveStrength = Number.isFinite(Number(strength))
@@ -2244,6 +2354,11 @@ export class TextureNcaRuntime {
     this._motionFieldMax = 0;
     this._protectionTexture = null;
     this._protectionBytes = null;
+    this.guideTexture = null;
+    this._guideSource = null;
+    if (this._guideCanvas) this._guideCanvas.width = this._guideCanvas.height = 1;
+    this._guideCanvas = null;
+    this._manualOrientation = null;
     this.canvas.width = 1;
     this.canvas.height = 1;
   }

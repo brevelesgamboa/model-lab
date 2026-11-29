@@ -3574,3 +3574,52 @@ input[type="range"]::-moz-range-progress {
 .growth-vitality-hud__actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .growth-vitality-hud__actions label { display: flex; gap: 4px; align-items: center; }
 .growth-vitality-hud__body > details { border-top: 1px solid var(--border-subtle); margin-top: 8px; padding-top: 5px; }
+
+.growth-photo-tools {
+  display: grid;
+  gap: 10px;
+}
+.growth-photo-drop {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px dashed var(--border-active);
+  border-radius: 5px;
+  background: var(--bg-card-nested);
+}
+.growth-photo-drop.is-dragging,
+.growth-photo-drop:focus-within {
+  border-color: var(--accent-mod);
+}
+.growth-photo-drop > span,
+.growth-photo-loaded > span {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.growth-photo-loaded {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#growth-photo-thumbnail {
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+.growth-photo-actions,
+.segmented-control {
+  display: flex;
+  gap: 6px;
+}
+.segmented-control > button {
+  flex: 1;
+  padding: 7px 5px;
+  font-size: 11px;
+}
+.segmented-control > button[aria-pressed="true"] {
+  border-color: var(--accent-mod);
+  color: var(--accent-mod);
+  background: var(--bg-card-hover);
+}
