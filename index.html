@@ -1370,6 +1370,18 @@
                   </label>
 
                   <label class="field">
+                    <span>Starting weights</span>
+                    <select id="trainer-starting-weights">
+                      <option value="membrane-field" selected>
+                        Warm start: Membrane Field (Recommended)
+                      </option>
+                      <option value="filament-network">Warm start: Filament Network</option>
+                      <option value="xeno-reef">Warm start: Xeno Reef</option>
+                      <option value="scratch">From scratch (Zeros)</option>
+                    </select>
+                  </label>
+
+                  <label class="field">
                     <span>Training grid resolution</span>
                     <select id="trainer-grid-size">
                       <option value="32">32×32 Draft</option>

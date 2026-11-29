@@ -2,7 +2,8 @@ import { createRandom } from "../models/neural-growth/reference.js";
 
 export const MOBILENET_CDN_URL =
   "https://storage.googleapis.com/tfjs-models/tfjs/mobilenet_v1_1.0_224/model.json";
-export const MOBILENET_CACHE_URL = "indexeddb://latent-field-mobilenet-features-v1";
+export const MOBILENET_CACHE_URL =
+  "indexeddb://latent-field-mobilenet-features-v1";
 export const MOBILENET_TAP_LAYERS = Object.freeze([
   "conv1_relu",
   "conv_pw_1_relu",
@@ -10,6 +11,7 @@ export const MOBILENET_TAP_LAYERS = Object.freeze([
   "conv_pw_5_relu",
 ]);
 export const MOBILENET_PAD_SIZE = 16;
+export const DEFAULT_MACRO_STRUCTURE_WEIGHT = 0.5;
 
 const ENGINE_ALIASES = Object.freeze({
   "pyramid-ot": "pyramid-patch-ot",
@@ -24,7 +26,9 @@ const ENGINE_ALIASES = Object.freeze({
  * Normalizes engine identifiers between internal engine names and UI option values.
  */
 export function normalizeExtractorEngine(engine) {
-  const key = String(engine || "pyramid-patch-ot").trim().toLowerCase();
+  const key = String(engine || "pyramid-patch-ot")
+    .trim()
+    .toLowerCase();
   return ENGINE_ALIASES[key] || "pyramid-patch-ot";
 }
 
@@ -39,8 +43,14 @@ export function periodicPad2d(tf, input, pad = 1) {
   while (remainingY > 0) {
     const h = result.shape[1];
     const pH = Math.min(remainingY, h);
-    const top = result.slice([0, h - pH, 0, 0], [batch, pH, result.shape[2], channels]);
-    const bottom = result.slice([0, 0, 0, 0], [batch, pH, result.shape[2], channels]);
+    const top = result.slice(
+      [0, h - pH, 0, 0],
+      [batch, pH, result.shape[2], channels],
+    );
+    const bottom = result.slice(
+      [0, 0, 0, 0],
+      [batch, pH, result.shape[2], channels],
+    );
     result = tf.concat([top, result, bottom], 1);
     remainingY -= pH;
   }
@@ -123,7 +133,11 @@ export function sort1dDifferentiable(tf, values) {
     return {
       value: sorted,
       gradFunc: (dy, [savedIndices]) => {
-        const inverse = tf.topk(savedIndices.toFloat().neg(), cols, true).indices;
+        const inverse = tf.topk(
+          savedIndices.toFloat().neg(),
+          cols,
+          true,
+        ).indices;
         return tf.gather(dy, inverse, 1, 1);
       },
     };
@@ -154,8 +168,7 @@ function buildPatch3x3Kernel(tf, channels = 3) {
     for (let kx = 0; kx < 3; kx += 1) {
       for (let c = 0; c < channels; c += 1) {
         const flatIndex = (ky * 3 + kx) * channels + c;
-        const offset =
-          ((ky * 3 + kx) * channels + c) * outChannels + flatIndex;
+        const offset = ((ky * 3 + kx) * channels + c) * outChannels + flatIndex;
         buffer[offset] = 1;
       }
     }
@@ -168,7 +181,12 @@ function buildPatch3x3Kernel(tf, channels = 3) {
  * combined with random unit directions across 3x3 RGB patches so Sliced OT strongly
  * penalizes uncorrelated pixel confetti relative to coherent spatial patches.
  */
-function createStructuredPatchProjections(tf, channels, randomProjections, random) {
+function createStructuredPatchProjections(
+  tf,
+  channels,
+  randomProjections,
+  random,
+) {
   const basis = [];
   if (channels === 27) {
     // Patch spatial averages (DC) per RGB channel & luminance
@@ -215,7 +233,15 @@ function createStructuredPatchProjections(tf, channels, randomProjections, rando
   return tf.tensor4d(values, [1, 1, channels, total]);
 }
 
-function projectAndSortSlices(tf, featureMap, projKernel, sampleStride, shiftY, shiftX, differentiable) {
+function projectAndSortSlices(
+  tf,
+  featureMap,
+  projKernel,
+  sampleStride,
+  shiftY,
+  shiftX,
+  differentiable,
+) {
   const [batch, height, width, channels] = featureMap.shape;
   const stride = Math.max(1, Math.min(sampleStride, Math.min(height, width)));
   let aligned = featureMap;
@@ -247,25 +273,92 @@ function computeGram(tf, featureMap) {
   return tf.matMul(flat, flat, true, false).div(samples);
 }
 
-function spatialDiffStats(tf, rgb) {
+// Compare empirical distributions at equal quantiles, not equal image sizes.
+// Only the frozen target is interpolated; prediction samples retain their gradients.
+function alignSortedTarget(tf, sortedTarget, sampleCount) {
+  if (sortedTarget.shape[2] === sampleCount) return sortedTarget;
+  const [batch, projections, samples] = sortedTarget.shape;
+  return tf.image
+    .resizeBilinear(
+      sortedTarget.reshape([batch, projections, samples, 1]),
+      [projections, sampleCount],
+      true,
+    )
+    .reshape([batch, projections, sampleCount]);
+}
+
+function spatialDiffStats(tf, rgb, offset = 1) {
   const [batch, height, width] = rgb.shape;
+  const dx = offset % width;
+  const dy = offset % height;
   const shiftX = tf.concat(
     [
-      rgb.slice([0, 0, 1, 0], [batch, height, width - 1, 3]),
-      rgb.slice([0, 0, 0, 0], [batch, height, 1, 3]),
+      rgb.slice([0, 0, dx, 0], [batch, height, width - dx, 3]),
+      rgb.slice([0, 0, 0, 0], [batch, height, dx, 3]),
     ],
     2,
   );
   const shiftY = tf.concat(
     [
-      rgb.slice([0, 1, 0, 0], [batch, height - 1, width, 3]),
-      rgb.slice([0, 0, 0, 0], [batch, 1, width, 3]),
+      rgb.slice([0, dy, 0, 0], [batch, height - dy, width, 3]),
+      rgb.slice([0, 0, 0, 0], [batch, dy, width, 3]),
     ],
     1,
   );
   return {
     diffX: rgb.sub(shiftX).square().mean([1, 2]),
     diffY: rgb.sub(shiftY).square().mean([1, 2]),
+  };
+}
+
+/**
+ * Wavelength-sensitive RGB statistics at native pixel scale. Target and prediction
+ * can have different spatial extents. Only tiny covariance/moment tensors persist.
+ */
+export function createMacroStructureLoss(tf, targetRgb) {
+  const describe = (rgb) => {
+    const statistics = [];
+    for (const block of [2, 4, 8]) {
+      const pooled = tf.avgPool(rgb, block, block, "valid");
+      const centered = pooled.sub(pooled.mean([1, 2], true));
+      const [batch, height, width] = centered.shape;
+      const flat = centered.reshape([batch, height * width, 3]);
+      statistics.push(
+        tf.matMul(flat, flat, true, false).div(height * width),
+        centered.square().mean([1, 2]).add(1e-4).sqrt(),
+      );
+    }
+    for (const offset of [2, 4, 8]) {
+      const { diffX, diffY } = spatialDiffStats(tf, rgb, offset);
+      statistics.push(tf.stack([diffX, diffY], 1));
+    }
+    return statistics;
+  };
+  const target = tf.tidy(() => describe(targetRgb));
+  const scales = target.map((statistic, index) =>
+    tf.tidy(() =>
+      statistic
+        .square()
+        .mean()
+        .add(index < 6 && index % 2 === 0 ? 0.0025 : 0.01),
+    ),
+  );
+  return {
+    loss(predRgb) {
+      return tf.tidy(() => {
+        const actual = describe(predRgb);
+        return tf
+          .addN(
+            actual.map((value, i) =>
+              value.sub(target[i]).square().mean().div(scales[i]),
+            ),
+          )
+          .div(actual.length);
+      });
+    },
+    dispose() {
+      tf.dispose([...target, ...scales]);
+    },
   };
 }
 
@@ -278,7 +371,12 @@ function spatialDiffStats(tf, rgb) {
 function createPyramidOtExtractor(
   tf,
   targetRgb,
-  { seed = 20261006, maxLevels = 4, projections = 24, maxSamplesPerScale = 1024 } = {},
+  {
+    seed = 20261006,
+    maxLevels = 4,
+    projections = 24,
+    maxSamplesPerScale = 1024,
+  } = {},
 ) {
   const random = createRandom(seed + 101);
   const g5x5 = buildGaussian5x5Kernel(tf, 3);
@@ -289,16 +387,34 @@ function createPyramidOtExtractor(
     let current = rgb;
     for (let scale = 0; scale < maxLevels; scale += 1) {
       const [batch, h, w] = current.shape;
-      if (Math.min(h, w) < 8) break;
-      const patches = tf.conv2d(periodicPad2d(tf, current, 1), patchKernel, 1, "valid");
+      if (Math.min(h, w) < 4) break;
+      const patches = tf.conv2d(
+        periodicPad2d(tf, current, 1),
+        patchKernel,
+        1,
+        "valid",
+      );
       const centered = patches.sub(patches.mean([1, 2], true));
       const flat = centered.reshape([batch, h * w, 27]);
       const patchGram = tf.matMul(flat, flat, true, false).div(h * w);
       const { diffX, diffY } = spatialDiffStats(tf, current);
       const mean = current.mean([1, 2]);
-      levels.push({ centered, patchGram, diffX, diffY, mean, height: h, width: w });
-      if (scale + 1 < maxLevels && Math.min(h, w) >= 16) {
-        const blurred = tf.depthwiseConv2d(periodicPad2d(tf, current, 2), g5x5, 1, "valid");
+      levels.push({
+        centered,
+        patchGram,
+        diffX,
+        diffY,
+        mean,
+        height: h,
+        width: w,
+      });
+      if (scale + 1 < maxLevels && Math.min(h, w) >= 8) {
+        const blurred = tf.depthwiseConv2d(
+          periodicPad2d(tf, current, 2),
+          g5x5,
+          1,
+          "valid",
+        );
         current = tf.avgPool(blurred, 2, 2, "valid");
       } else {
         break;
@@ -350,17 +466,25 @@ function createPyramidOtExtractor(
 
   return {
     engine: "pyramid-patch-ot",
-    description: "Normalized multi-scale Gaussian pyramid Sliced OT + spatial structure",
+    description:
+      "Normalized multi-scale Gaussian pyramid Sliced OT + spatial structure",
     loss(predRgb) {
       return tf.tidy(() => {
         const predLevels = extractLevels(predRgb);
         const terms = [];
-        for (let i = 0; i < predLevels.length && i < targetLevels.length; i += 1) {
+        for (
+          let i = 0;
+          i < predLevels.length && i < targetLevels.length;
+          i += 1
+        ) {
           const pred = predLevels[i];
           const target = targetLevels[i];
           const normPredPatches = pred.centered.div(target.patchStd);
           const area = pred.height * pred.width;
-          const stride = Math.max(1, Math.ceil(Math.sqrt(area / maxSamplesPerScale)));
+          const stride = Math.max(
+            1,
+            Math.ceil(Math.sqrt(area / maxSamplesPerScale)),
+          );
           const shiftY = Math.floor(random() * stride);
           const shiftX = Math.floor(random() * stride);
           const projKernel = createStructuredPatchProjections(
@@ -382,12 +506,20 @@ function createPyramidOtExtractor(
             tf,
             target.normPatches,
             projKernel,
-            stride,
+            Math.max(
+              1,
+              Math.ceil(
+                Math.sqrt((target.height * target.width) / maxSamplesPerScale),
+              ),
+            ),
             shiftY,
             shiftX,
             false,
           );
-          const otLoss = sortedPred.sub(sortedTarget).square().mean();
+          const otLoss = sortedPred
+            .sub(alignSortedTarget(tf, sortedTarget, sortedPred.shape[2]))
+            .square()
+            .mean();
           const gramLoss = pred.patchGram
             .sub(target.patchGram)
             .square()
@@ -402,7 +534,11 @@ function createPyramidOtExtractor(
             .div(target.diffScale);
           const meanLoss = pred.mean.sub(target.mean).square().mean().mul(0.5);
           terms.push(
-            otLoss.mul(0.35).add(gramLoss.mul(0.35)).add(spatialLoss.mul(0.4)).add(meanLoss),
+            otLoss
+              .mul(0.35)
+              .add(gramLoss.mul(0.35))
+              .add(spatialLoss.mul(0.4))
+              .add(meanLoss),
           );
         }
         return tf.addN(terms).div(Math.max(1, terms.length));
@@ -423,9 +559,25 @@ function createPyramidOtExtractor(
 /**
  * Prototype's seeded frozen 3x3 multi-scale Gram / spatial-v2 objective.
  */
-function createRandomGramExtractor(tf, targetRgb, { seed = 20261006, spatial = true } = {}) {
-  const featureKernel = tf.randomNormal([3, 3, 3, 32], 0, 0.2, "float32", (seed % 100000) + 71);
-  const featureBias = tf.randomNormal([32], 0, 0.15, "float32", (seed % 100000) + 72);
+function createRandomGramExtractor(
+  tf,
+  targetRgb,
+  { seed = 20261006, spatial = true } = {},
+) {
+  const featureKernel = tf.randomNormal(
+    [3, 3, 3, 32],
+    0,
+    0.2,
+    "float32",
+    (seed % 100000) + 71,
+  );
+  const featureBias = tf.randomNormal(
+    [32],
+    0,
+    0.15,
+    "float32",
+    (seed % 100000) + 72,
+  );
 
   const descriptor = (rgb) => {
     const statistics = [];
@@ -486,7 +638,8 @@ function createRandomGramExtractor(tf, targetRgb, { seed = 20261006, spatial = t
 
   return {
     engine: "fast-random-gram",
-    description: "Multi-scale fixed-feature spatial-v2 Gram & neighbor structure objective",
+    description:
+      "Multi-scale fixed-feature spatial-v2 Gram & neighbor structure objective",
     loss(predRgb) {
       return tf.tidy(() => {
         const actual = descriptor(predRgb);
@@ -501,7 +654,12 @@ function createRandomGramExtractor(tf, targetRgb, { seed = 20261006, spatial = t
       });
     },
     dispose() {
-      for (const tensor of [featureKernel, featureBias, ...target, ...normalization]) {
+      for (const tensor of [
+        featureKernel,
+        featureBias,
+        ...target,
+        ...normalization,
+      ]) {
         try {
           tensor.dispose();
         } catch {
@@ -515,7 +673,10 @@ function createRandomGramExtractor(tf, targetRgb, { seed = 20261006, spatial = t
 /**
  * Selects up to 4 early MobileNet texture activation layers dynamically from `model.layers`.
  */
-export function selectMobileNetFeatureLayers(model, preferredNames = MOBILENET_TAP_LAYERS) {
+export function selectMobileNetFeatureLayers(
+  model,
+  preferredNames = MOBILENET_TAP_LAYERS,
+) {
   const layers = Array.isArray(model?.layers) ? model.layers : [];
   if (!layers.length) {
     throw new Error("MobileNet model exposed no layers to slice.");
@@ -573,7 +734,9 @@ export async function loadSlicedMobileNet(
     loadLayersModel ||
     ((url, options) => {
       if (typeof tf?.loadLayersModel !== "function") {
-        throw new Error("TensorFlow.js Layers API (loadLayersModel) is unavailable.");
+        throw new Error(
+          "TensorFlow.js Layers API (loadLayersModel) is unavailable.",
+        );
       }
       return tf.loadLayersModel(url, options);
     });
@@ -582,10 +745,16 @@ export async function loadSlicedMobileNet(
     onStatus?.("Checking browser IndexedDB cache for MobileNet features…");
     try {
       const cached = await loader(cacheUrl);
-      if (cached && Array.isArray(cached.outputs) && cached.outputs.length >= 1) {
+      if (
+        cached &&
+        Array.isArray(cached.outputs) &&
+        cached.outputs.length >= 1
+      ) {
         cached.trainable = false;
         onProgress?.({ stage: "cached", fraction: 1 });
-        onStatus?.("Loaded sliced MobileNet feature extractor from local cache.");
+        onStatus?.(
+          "Loaded sliced MobileNet feature extractor from local cache.",
+        );
         return {
           model: cached,
           fromCache: true,
@@ -598,7 +767,9 @@ export async function loadSlicedMobileNet(
     }
   }
 
-  onStatus?.("Downloading MobileNetV1 early feature blocks from Google TF.js CDN…");
+  onStatus?.(
+    "Downloading MobileNetV1 early feature blocks from Google TF.js CDN…",
+  );
   let baseModel;
   try {
     baseModel = await loader(modelUrl, {
@@ -666,6 +837,7 @@ async function createMobileNetExtractor(
     projections = 20,
     maxSamplesPerBlock = 512,
     pad = MOBILENET_PAD_SIZE,
+    sampleSize = Math.min(targetRgb.shape[1], targetRgb.shape[2]),
     modelUrl = MOBILENET_CDN_URL,
     cacheUrl = MOBILENET_CACHE_URL,
     loadLayersModel = null,
@@ -674,17 +846,20 @@ async function createMobileNetExtractor(
   } = {},
 ) {
   const random = createRandom(seed + 303);
-  const { model: featureModel, fromCache, layerNames } =
-    await loadSlicedMobileNet(tf, {
-      modelUrl,
-      cacheUrl,
-      loadLayersModel,
-      onProgress,
-      onStatus,
-    });
+  const {
+    model: featureModel,
+    fromCache,
+    layerNames,
+  } = await loadSlicedMobileNet(tf, {
+    modelUrl,
+    cacheUrl,
+    loadLayersModel,
+    onProgress,
+    onStatus,
+  });
 
   const [, targetH, targetW] = targetRgb.shape;
-  const upsample = Math.min(targetH, targetW) < 96 ? 2 : 1;
+  const upsample = Math.min(targetH, targetW, sampleSize) < 96 ? 2 : 1;
 
   const applyCroppedFeatureModel = (rgb, shiftY = 0, shiftX = 0) => {
     const [, inputHeight, inputWidth] = rgb.shape;
@@ -697,7 +872,12 @@ async function createMobileNetExtractor(
     const raw = featureModel.apply(paddedInput, { training: false });
     const list = Array.isArray(raw) ? raw : [raw];
     return list.map((block) =>
-      cropFeatureMapBorder(tf, block, { pad, inputHeight, inputWidth, upsample }),
+      cropFeatureMapBorder(tf, block, {
+        pad,
+        inputHeight,
+        inputWidth,
+        upsample,
+      }),
     );
   };
 
@@ -744,7 +924,8 @@ async function createMobileNetExtractor(
     engine: "mobilenet",
     fromCache,
     layerNames,
-    description: "Toroidally padded, upsampled & border-cropped MobileNetV1 perceptual extractor",
+    description:
+      "Toroidally padded, upsampled & border-cropped MobileNetV1 perceptual extractor",
     loss(predRgb) {
       return tf.tidy(() => {
         const [, h, w] = predRgb.shape;
@@ -765,7 +946,10 @@ async function createMobileNetExtractor(
 
           const [, bh, bw, channels] = normPred.shape;
           const area = bh * bw;
-          const stride = Math.max(1, Math.ceil(Math.sqrt(area / maxSamplesPerBlock)));
+          const stride = Math.max(
+            1,
+            Math.ceil(Math.sqrt(area / maxSamplesPerBlock)),
+          );
           const sliceShiftY = Math.floor(random() * stride);
           const sliceShiftX = Math.floor(random() * stride);
           const projKernel = createStructuredPatchProjections(
@@ -787,12 +971,23 @@ async function createMobileNetExtractor(
             tf,
             stat.normBlock,
             projKernel,
-            stride,
+            Math.max(
+              1,
+              Math.ceil(
+                Math.sqrt(
+                  (stat.normBlock.shape[1] * stat.normBlock.shape[2]) /
+                    maxSamplesPerBlock,
+                ),
+              ),
+            ),
             sliceShiftY,
             sliceShiftX,
             false,
           );
-          const otLoss = sortedPred.sub(sortedTarget).square().mean();
+          const otLoss = sortedPred
+            .sub(alignSortedTarget(tf, sortedTarget, sortedPred.shape[2]))
+            .square()
+            .mean();
           terms.push(gramLoss.add(otLoss.mul(0.35)).mul(stat.weight));
         }
         const predDiffs = spatialDiffStats(tf, predRgb);
@@ -805,7 +1000,11 @@ async function createMobileNetExtractor(
           .div(targetDiffScale);
         const targetMeanRgb = targetRgb.mean([1, 2]);
         const predMeanRgb = predRgb.mean([1, 2]);
-        const rgbColorLoss = predMeanRgb.sub(targetMeanRgb).square().mean().mul(0.5);
+        const rgbColorLoss = predMeanRgb
+          .sub(targetMeanRgb)
+          .square()
+          .mean()
+          .mul(0.5);
         return tf
           .addN(terms)
           .div(Math.max(1, terms.length))
@@ -838,11 +1037,24 @@ async function createMobileNetExtractor(
  */
 export async function createFeatureExtractor(tf, targetRgb, options = {}) {
   const engine = normalizeExtractorEngine(options.engine);
-  if (engine === "mobilenet") {
-    return createMobileNetExtractor(tf, targetRgb, options);
-  }
-  if (engine === "fast-random-gram") {
-    return createRandomGramExtractor(tf, targetRgb, options);
-  }
-  return createPyramidOtExtractor(tf, targetRgb, options);
+  const extractor =
+    engine === "mobilenet"
+      ? await createMobileNetExtractor(tf, targetRgb, options)
+      : engine === "fast-random-gram"
+        ? createRandomGramExtractor(tf, targetRgb, options)
+        : createPyramidOtExtractor(tf, targetRgb, options);
+  const macro = createMacroStructureLoss(tf, targetRgb);
+  const macroWeight = options.macroWeight ?? DEFAULT_MACRO_STRUCTURE_WEIGHT;
+  return {
+    ...extractor,
+    loss(predRgb) {
+      return tf.tidy(() =>
+        extractor.loss(predRgb).add(macro.loss(predRgb).mul(macroWeight)),
+      );
+    },
+    dispose() {
+      macro.dispose();
+      extractor.dispose();
+    },
+  };
 }

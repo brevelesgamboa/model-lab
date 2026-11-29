@@ -196,6 +196,7 @@ export function collectElements() {
     trainerPatchMeta: document.getElementById("trainer-patch-meta"),
 
     trainerModelName: document.getElementById("trainer-model-name"),
+    trainerStartingWeights: document.getElementById("trainer-starting-weights"),
     trainerGridSize: document.getElementById("trainer-grid-size"),
     trainerStepBudget: document.getElementById("trainer-step-budget"),
     trainerLossEngine: document.getElementById("trainer-loss-engine"),

@@ -135,6 +135,8 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
   await expect(page.locator("#trainer-continue")).toBeDisabled();
   await expect(page.locator("#trainer-grid-size")).toHaveValue("48");
   await expect(page.locator("#trainer-step-budget")).toHaveValue("800");
+  await expect(page.locator("#trainer-starting-weights")).toHaveValue("membrane-field");
+  await expect(page.locator("#trainer-starting-weights option")).toHaveCount(4);
   await page.locator("#trainer-step-budget").selectOption("400");
   await expect(page.locator("#trainer-crop-zoom")).toBeDisabled();
 
@@ -150,7 +152,7 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
     "texture-source.png (2400 × 1200 px)",
   );
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
-    "48 × 48 px patch ready",
+    "128 × 128 px patch ready",
   );
   await expect(page.locator("#trainer-crop-zoom")).toBeEnabled();
   await expect(page.locator("#trainer-crop-reset")).toBeEnabled();
@@ -197,7 +199,7 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
 
   await page.locator("#trainer-grid-size").selectOption("96");
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
-    "96 × 96 px patch ready",
+    "128 × 128 px patch ready",
   );
   await expect(page.locator("#trainer-stat-grid")).toHaveText("96 × 96");
 
@@ -224,6 +226,7 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
   await page.locator("#trainer-start").click();
   await expect(page.locator("#trainer-pause")).toBeEnabled();
   await expect(page.locator("#trainer-stop")).toBeEnabled();
+  await expect(page.locator("#trainer-starting-weights")).toBeDisabled();
 
   await expect
     .poll(async () => Number(await page.locator("#trainer-stat-step").textContent()), {
@@ -513,7 +516,7 @@ test("Wikimedia Commons search upgrades selected texture to full resolution and 
     "Direct_texture.png (1800 × 900 px)",
   );
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
-    "48 × 48 px patch ready",
+    "128 × 128 px patch ready",
   );
 
   // 2) TIFF format queries 1920px rendition via Action API.

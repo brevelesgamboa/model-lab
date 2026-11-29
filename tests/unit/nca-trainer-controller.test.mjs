@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createNcaTrainerController } from "../../assets/js/studio/nca-trainer-controller.js";
+import { readFile } from "node:fs/promises";
+import {
+  createNcaTrainerController,
+  loadTrainerInitialCheckpoint,
+  TRAINER_STARTING_WEIGHTS,
+} from "../../assets/js/studio/nca-trainer-controller.js";
 import { createNcaTrainerStore } from "../../assets/js/core/nca-trainer-store.js";
 
 function checkpoint(id = "trained-texture") {
@@ -105,6 +110,8 @@ function setup(t, options = {}) {
     [
       "trainerImageUpload",
       "trainerGridSize",
+      "trainerStartingWeights",
+      "trainerStatus",
       "trainerStepBudget",
       "trainerContinue",
       "trainerStart",
@@ -125,6 +132,7 @@ function setup(t, options = {}) {
     elements,
     store,
     setStatus() {},
+    loadInitialCheckpoint: async () => checkpoint("membrane-field"),
     runtimeFactory: ({ size }) => {
       const runtime = {
         size,
@@ -189,6 +197,12 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
   const calls = [];
   const weights = [new Float32Array([0.1234]), new Float32Array([0.9876])];
   const pool = [new Float32Array([0.5678])];
+  let released = false;
+  const trainingState = {
+    dispose() {
+      released = true;
+    },
+  };
   const { controller, elements, store } = setup(t, {
     trainingEngineFactory: async (options) => {
       calls.push(options);
@@ -203,6 +217,7 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
         previewDataUrl: preview.dataUrl,
         step,
         loss: 0.1,
+        trainingState,
         resumeState: {
           id: result.id,
           name: result.name,
@@ -226,6 +241,10 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
   await elements.trainerStart.emit("click");
   assert.equal(calls[0].gridSize, 48);
   assert.equal(calls[0].maxIterations, 400);
+  assert.equal(calls[0].initialCheckpoint.id, "membrane-field");
+  assert.equal(calls[0].retainTrainer, true);
+  assert.equal(calls[0].patch.width, 128);
+  assert.equal(calls[0].patch.height, 128);
   assert.equal(elements.trainerStatStep.textContent, "400");
   assert.equal(elements.trainerContinue.disabled, false);
   const before = await store.getCheckpoint("trained-texture");
@@ -244,6 +263,9 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
   );
   await elements.trainerContinue.emit("click");
   assert.equal(calls[1].extraSteps, 400);
+  assert.equal(calls[1].trainingState, trainingState);
+  assert.equal(calls[1].initialCheckpoint, null);
+  assert.equal(released, false);
   assert.equal(calls[1].resumeState.iteration, 400);
   assert.equal(calls[1].resumeState.weights, weights);
   assert.equal(calls[1].resumeState.pool, pool);
@@ -255,4 +277,68 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
   await elements.trainerGridSize.emit("change");
   assert.equal(elements.trainerContinue.disabled, true);
   assert.equal(await controller.continueTraining(), false);
+  assert.equal(released, true);
+});
+
+test("starting weights resolve all shipped paths, skip fetch for scratch, and report failures", async () => {
+  for (const [id, path] of Object.entries(TRAINER_STARTING_WEIGHTS)) {
+    const checkpoint = await loadTrainerInitialCheckpoint(id, {
+      fetchImpl: async (url) => {
+        assert.equal(url, path);
+        return {
+          ok: true,
+          json: async () =>
+            JSON.parse(
+              await readFile(new URL(`../../${path}`, import.meta.url), "utf8"),
+            ),
+        };
+      },
+    });
+    assert.equal(checkpoint.id, id);
+  }
+  assert.equal(
+    await loadTrainerInitialCheckpoint("scratch", {
+      fetchImpl() {
+        assert.fail("scratch should not fetch");
+      },
+    }),
+    null,
+  );
+  await assert.rejects(
+    loadTrainerInitialCheckpoint("missing"),
+    /Unknown starting weights/,
+  );
+  await assert.rejects(
+    loadTrainerInitialCheckpoint("membrane-field", {
+      fetchImpl: async () => ({ ok: false, status: 404 }),
+    }),
+    /starting weights.*404/,
+  );
+  await assert.rejects(
+    loadTrainerInitialCheckpoint("membrane-field", {
+      fetchImpl: async () => ({ ok: true, json: async () => ({}) }),
+    }),
+    /Unsupported Texture NCA/,
+  );
+});
+
+test("controller reports a warm-start load failure without starting training", async (t) => {
+  const { controller, elements } = setup(t, {
+    loadInitialCheckpoint: async () => {
+      throw new Error("Starting checkpoint unavailable");
+    },
+    trainingEngineFactory: () =>
+      assert.fail("must not train without selected weights"),
+  });
+  controller.initialize();
+  elements.trainerImageUpload.files = [
+    { type: "image/png", name: "target.png", size: 32 },
+  ];
+  await elements.trainerImageUpload.emit("change");
+  assert.equal(await controller.startTraining(), false);
+  assert.match(
+    elements.trainerStatus.textContent,
+    /Starting checkpoint unavailable/,
+  );
+  assert.equal(elements.trainerStart.disabled, false);
 });

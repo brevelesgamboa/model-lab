@@ -6,10 +6,7 @@ import {
   validateCheckpoint,
 } from "../models/neural-growth/reference.js";
 import { sanitizeModelName } from "../core/utils.js";
-import {
-  activateTensorFlowBackend,
-  ensureTensorFlow,
-} from "./tf-runtime.js";
+import { activateTensorFlowBackend, ensureTensorFlow } from "./tf-runtime.js";
 import {
   createFeatureExtractor,
   normalizeExtractorEngine,
@@ -43,7 +40,7 @@ export function defaultUnrollRange(size) {
 }
 
 /**
- * Cosine decay schedule from `maxLr` to `minLr` across `totalSteps` steps.
+ * Hold the initial learning rate for half the budget, then decay to `minLr`.
  */
 export function computeCosineLearningRate(
   step,
@@ -52,8 +49,37 @@ export function computeCosineLearningRate(
   minLr = MIN_LEARNING_RATE,
 ) {
   const span = Math.max(1, Number(totalSteps) || 1);
-  const progress = Math.max(0, Math.min(1, (Number(step) || 0) / span));
+  const progress = Math.max(
+    0,
+    Math.min(1, (2 * (Number(step) || 0)) / span - 1),
+  );
   return minLr + 0.5 * (maxLr - minLr) * (1 + Math.cos(Math.PI * progress));
+}
+
+/** Forward-clamped RGB with an identity backward pass, including saturated cells. */
+export function straightThroughRgbClamp(tf, rgb) {
+  return tf.customGrad((input) => ({
+    value: input.clipByValue(-1, 1),
+    gradFunc: (gradient) => gradient,
+  }))(rgb);
+}
+
+/** Balance the two recurrent parameter tensors independently, as in Texture NCA. */
+export function normalizeParameterGradients(tf, gradients) {
+  return Object.fromEntries(
+    Object.entries(gradients).map(([name, gradient]) => [
+      name,
+      gradient.div(gradient.square().sum().sqrt().add(1e-8)),
+    ]),
+  );
+}
+
+export function resolveTvWeight(value, engine) {
+  return value !== null && value !== undefined && Number.isFinite(Number(value))
+    ? Math.max(0, Number(value))
+    : normalizeExtractorEngine(engine) === "mobilenet"
+      ? 0.002
+      : 0.0005;
 }
 
 /**
@@ -168,7 +194,9 @@ export async function probeBackendGradients(tf, { includeSort = true } = {}) {
       const gradResult = tf.variableGrads(() => {
         const padded = periodicPad2d(tf, sample, 1);
         const depth = tf.depthwiseConv2d(padded, kernel4, 1, "valid");
-        const conv = tf.conv2d(periodicPad2d(tf, depth, 1), weights, 1, "valid").relu();
+        const conv = tf
+          .conv2d(periodicPad2d(tf, depth, 1), weights, 1, "valid")
+          .relu();
         const pooled = tf.avgPool(conv, 2, 2, "valid");
         const flat = pooled.reshape([2, -1]);
         const transformed = includeSort ? sort1dDifferentiable(tf, flat) : flat;
@@ -238,7 +266,9 @@ export async function selectTrainingBackend(
       continue;
     }
     try {
-      onStatus?.(`Probing ${candidate.toUpperCase()} backend for TF.js gradients…`);
+      onStatus?.(
+        `Probing ${candidate.toUpperCase()} backend for TF.js gradients…`,
+      );
       await activateTensorFlowBackend([candidate]);
       configureWebGlMemoryGuard(tf);
       await probeFn(tf, { includeSort: includeSortProbe });
@@ -249,7 +279,10 @@ export async function selectTrainingBackend(
       };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      console.warn(`TF.js ${candidate} probe failed; trying next backend.`, error);
+      console.warn(
+        `TF.js ${candidate} probe failed; trying next backend.`,
+        error,
+      );
       if (candidate === "webgpu") {
         fallbackReason = `WebGPU fallback to WebGL (${detail})`;
       }
@@ -267,7 +300,11 @@ function targetPatchToTensor4d(tf, patch) {
       const rgb = tf.tensor4d(patch.pixels, [1, patch.height, patch.width, 3]);
       return rgb.mul(2).sub(1);
     }
-    if (patch?.imageData?.data && patch.imageData.width && patch.imageData.height) {
+    if (
+      patch?.imageData?.data &&
+      patch.imageData.width &&
+      patch.imageData.height
+    ) {
       return tf.browser
         .fromPixels(patch.imageData)
         .toFloat()
@@ -316,7 +353,9 @@ function resolveWebGlCanvas(tf) {
 function isWebGlContextLost(tf) {
   try {
     const gl = tf?.backend?.()?.gpgpu?.gl;
-    return Boolean(gl && typeof gl.isContextLost === "function" && gl.isContextLost());
+    return Boolean(
+      gl && typeof gl.isContextLost === "function" && gl.isContextLost(),
+    );
   } catch {
     return false;
   }
@@ -342,6 +381,7 @@ export async function createNcaTrainer(
     minUnroll = null,
     maxUnroll = null,
     tvWeight = null,
+    initialCheckpoint = null,
     resumeState = null,
     loadLayersModel = null,
     onStatus = null,
@@ -369,11 +409,25 @@ export async function createNcaTrainer(
     : seed;
   const random = createRandom(effectiveSeed);
   const shape = [1, size, size, CHANNELS];
-  const resolvedTvWeight = Number.isFinite(Number(tvWeight))
-    ? Math.max(0, Number(tvWeight))
-    : normalizedEngine === "mobilenet"
-      ? 0.002
-      : 0.0005;
+  const resolvedTvWeight = resolveTvWeight(tvWeight, normalizedEngine);
+  const baseCheckpoint = initialCheckpoint
+    ? validateCheckpoint(initialCheckpoint)
+    : null;
+  const weightScales =
+    resumeState?.weightScales ||
+    baseCheckpoint?.layers.map((layer) => layer.scale) ||
+    NCA_WEIGHT_SCALES;
+  if (
+    weightScales.length !== 2 ||
+    weightScales.some(
+      (scale) => !Number.isFinite(scale) || scale <= 0 || scale > 8,
+    )
+  ) {
+    throw new Error("Invalid training weight scales.");
+  }
+  const baseCheckpointId =
+    resumeState?.baseCheckpointId || baseCheckpoint?.id || null;
+  let stepBudget = totalSteps;
 
   const quantize = tf.customGrad((input) => ({
     value: input.add(0.5).floor(),
@@ -404,6 +458,11 @@ export async function createNcaTrainer(
         tf.variable(tf.tensor2d(resumeState.weights[1], [97, 12])),
       ];
     }
+    if (baseCheckpoint) {
+      return baseCheckpoint.layers.map((layer) =>
+        tf.variable(tf.tensor2d(layer.coefficients, layer.shape)),
+      );
+    }
     return [
       tf.variable(tf.randomNormal([49, 96], 0, 0.22, "float32", effectiveSeed)),
       tf.variable(
@@ -425,6 +484,7 @@ export async function createNcaTrainer(
     extractor = await createFeatureExtractor(tf, targetRgb, {
       engine: normalizedEngine,
       seed: effectiveSeed,
+      sampleSize: size,
       loadLayersModel,
       onStatus,
       onProgress,
@@ -501,17 +561,17 @@ export async function createNcaTrainer(
   };
 
   const step = (state, mask) => {
-    const hidden = dense(perceive(state), variables[0], NCA_WEIGHT_SCALES[0], true);
-    const delta = dense(hidden, variables[1], NCA_WEIGHT_SCALES[1], false);
+    const hidden = dense(perceive(state), variables[0], weightScales[0], true);
+    const delta = dense(hidden, variables[1], weightScales[1], false);
     return quant(state.add(delta.mul(mask)), 4);
   };
 
   const lossFor = (state) => {
     const rgbRaw = state.slice([0, 0, 0, 0], [-1, -1, -1, 3]);
-    const rgb = rgbRaw.clipByValue(-1, 1);
+    const rgb = straightThroughRgbClamp(tf, rgbRaw);
     const styleLoss = extractor.loss(rgb);
     const stateOverflow = state.abs().sub(1.7).relu().square().mean().mul(0.01);
-    const rgbOverflow = rgbRaw.abs().sub(0.95).relu().square().mean().mul(0.05);
+    const rgbOverflow = rgbRaw.abs().sub(0.98).relu().square().mean().mul(0.2);
     let total = styleLoss.add(stateOverflow).add(rgbOverflow);
     if (resolvedTvWeight > 0) {
       const [batch, height, width] = rgb.shape;
@@ -581,10 +641,15 @@ export async function createNcaTrainer(
     quant,
     lossFor,
     extractor,
+    optimizer,
     engine: normalizedEngine,
     backend: tf.getBackend?.() || "tfjs",
     isContextLost: () => contextLost || isWebGlContextLost(tf),
     getIteration: () => iteration,
+    setStepBudget(value) {
+      if (disposed) throw new Error("Trainer has been disposed.");
+      stepBudget = Math.max(iteration + 1, value);
+    },
     async trainIteration() {
       if (disposed) throw new Error("Trainer has been disposed.");
       if (contextLost || isWebGlContextLost(tf)) {
@@ -595,7 +660,7 @@ export async function createNcaTrainer(
 
       const currentLr = computeCosineLearningRate(
         iteration,
-        totalSteps,
+        stepBudget,
         learningRate,
         minLearningRate,
       );
@@ -609,7 +674,7 @@ export async function createNcaTrainer(
       let finalState = null;
 
       const result = tf.tidy(() => {
-        const initial = iteration % 16 === 0 ? tf.zeros(shape) : pool[first];
+        const initial = iteration % 8 === 0 ? tf.zeros(shape) : pool[first];
         const other =
           iteration >= 8 && iteration % 4 === 0
             ? damage(pool[second])
@@ -623,23 +688,12 @@ export async function createNcaTrainer(
           return lossFor(state);
         }, variables);
 
-        const gradList = Object.values(grads);
-        const norm = tf
-          .addN(gradList.map((gradient) => gradient.square().sum()))
-          .sqrt()
-          .add(1e-8);
-        const clipped = Object.fromEntries(
-          Object.entries(grads).map(([varName, gradient]) => [
-            varName,
-            gradient.div(norm.maximum(1)),
-          ]),
-        );
-        optimizer.applyGradients(clipped);
+        optimizer.applyGradients(normalizeParameterGradients(tf, grads));
         for (let index = 0; index < variables.length; index += 1) {
           variables[index].assign(
             variables[index].clipByValue(
-              (-127 * NCA_WEIGHT_SCALES[index]) / 255,
-              (128 * NCA_WEIGHT_SCALES[index]) / 255,
+              (-127 * weightScales[index]) / 255,
+              (128 * weightScales[index]) / 255,
             ),
           );
         }
@@ -729,6 +783,8 @@ export async function createNcaTrainer(
         seed: effectiveSeed,
         iteration,
         loss: lastLoss,
+        weightScales: [...weightScales],
+        baseCheckpointId,
         weights,
         pool: exportedPool,
       };
@@ -742,9 +798,9 @@ export async function createNcaTrainer(
           const values = await snapshots[index].data();
           layers.push({
             shape: [...snapshots[index].shape],
-            scale: NCA_WEIGHT_SCALES[index],
+            scale: weightScales[index],
             weights: Array.from(
-              quantizeWeightsToBytes(values, NCA_WEIGHT_SCALES[index]),
+              quantizeWeightsToBytes(values, weightScales[index]),
             ),
           });
         }
@@ -762,6 +818,16 @@ export async function createNcaTrainer(
         format: PROFILE,
         id: checkpointId,
         name: cleanName,
+        source: {
+          objective: normalizedEngine,
+          initialization: baseCheckpointId
+            ? "pretrained-NCA"
+            : "random-first-layer-zero-output-layer",
+          initial_checkpoint_id: baseCheckpointId,
+          trained_steps: iteration,
+          target_size: targetRgb.shape.slice(1, 3),
+          quantization: "RGBA8-STE",
+        },
         startup: {
           seedState: "zeros",
           noiseStd: 0,
@@ -780,7 +846,8 @@ export async function createNcaTrainer(
           iteration,
           loss: lastLoss,
           engine: normalizedEngine,
-          weightScales: NCA_WEIGHT_SCALES,
+          weightScales: [...weightScales],
+          baseCheckpointId,
         },
       };
     },
@@ -831,7 +898,10 @@ export async function runNcaTrainingSession({
   maxIterations = DEFAULT_TRAINING_STEPS,
   previewInterval = 25,
   seed = 20261006,
+  initialCheckpoint = null,
   resumeState = null,
+  trainingState = null,
+  retainTrainer = false,
   extraSteps = null,
   totalSteps = null,
   tf = null,
@@ -881,9 +951,11 @@ export async function runNcaTrainingSession({
   const normalizedEngine = normalizeExtractorEngine(
     resumeState?.engine || engine,
   );
-  const startStep = Number.isInteger(resumeState?.iteration)
-    ? resumeState.iteration
-    : 0;
+  if (trainingState?.isDisposed())
+    throw new Error("Training state has been released. Start a new run.");
+  const startStep =
+    trainingState?.trainer.getIteration() ||
+    (Number.isInteger(resumeState?.iteration) ? resumeState.iteration : 0);
   const stepsToRun = Number.isInteger(extraSteps)
     ? Math.max(1, extraSteps)
     : Math.max(1, Number(maxIterations) || DEFAULT_TRAINING_STEPS);
@@ -895,10 +967,15 @@ export async function runNcaTrainingSession({
     tf: activeTf,
     backend,
     fallbackReason,
-  } = await selectBackend(tf, {
+  } = trainingState ||
+  (await selectBackend(tf, {
     includeSortProbe: normalizedEngine !== "fast-random-gram",
     onStatus,
-  });
+  }));
+  if (trainingState && activeTf.getBackend() !== backend) {
+    await activeTf.setBackend(backend);
+    await activeTf.ready();
+  }
 
   if (fallbackReason) {
     onStatus?.(fallbackReason);
@@ -913,33 +990,50 @@ export async function runNcaTrainingSession({
   });
 
   const runSuffix = Date.now().toString(36).slice(-5);
-  const trainer = await createTrainerImpl(activeTf, patch, {
-    seed,
-    size: resumeState?.size || gridSize,
-    id: resumeState?.id || `${name}-${runSuffix}`,
-    name: resumeState?.name || name,
-    engine: normalizedEngine,
-    totalSteps: targetTotalSteps,
-    resumeState,
-    onStatus,
-    onProgress: (info) => {
-      if (info?.stage === "download") {
-        onProgress?.({
-          stage: "download",
-          backend,
-          step: startStep,
-          progress: Math.round((info.fraction || 0) * 10),
-          statusText: `Downloading MobileNet features (${Math.round((info.fraction || 0) * 100)}%)…`,
-        });
-      }
+  const trainer =
+    trainingState?.trainer ||
+    (await createTrainerImpl(activeTf, patch, {
+      seed,
+      size: resumeState?.size || gridSize,
+      id: resumeState?.id || `${name}-${runSuffix}`,
+      name: resumeState?.name || name,
+      engine: normalizedEngine,
+      totalSteps: targetTotalSteps,
+      initialCheckpoint,
+      resumeState,
+      onStatus,
+      onProgress: (info) => {
+        if (info?.stage === "download") {
+          onProgress?.({
+            stage: "download",
+            backend,
+            step: startStep,
+            progress: Math.round((info.fraction || 0) * 10),
+            statusText: `Downloading MobileNet features (${Math.round((info.fraction || 0) * 100)}%)…`,
+          });
+        }
+      },
+    }));
+  let released = false;
+  const liveState = trainingState || {
+    tf: activeTf,
+    backend,
+    trainer,
+    isDisposed: () => released,
+    dispose() {
+      if (released) return;
+      released = true;
+      trainer.dispose();
     },
-  });
+  };
+  trainer.setStepBudget(targetTotalSteps);
 
   let latestExport = null;
   let step = startStep;
   let lastLoss = Number.isFinite(resumeState?.loss) ? resumeState.loss : NaN;
   let smoothedStepMs = NaN;
   let leakWarned = false;
+  let completed = false;
 
   try {
     for (let i = 0; i < stepsToRun && !stopRequested; i += 1) {
@@ -1002,7 +1096,10 @@ export async function runNcaTrainingSession({
       await yieldControl();
     }
 
-    if (step > 0 && (!latestExport || latestExport.training.iteration !== step)) {
+    if (
+      step > 0 &&
+      (!latestExport || latestExport.training.iteration !== step)
+    ) {
       latestExport = await trainer.checkpoint();
     }
 
@@ -1017,9 +1114,11 @@ export async function runNcaTrainingSession({
     const nextResumeState =
       step > 0 ? await trainer.exportResumeState() : resumeState;
 
+    completed = true;
     return {
       checkpoint: latestExport?.checkpoint || null,
       resumeState: nextResumeState,
+      trainingState: retainTrainer && step > 0 ? liveState : null,
       step,
       totalSteps: targetTotalSteps,
       loss: lastLoss,
@@ -1033,6 +1132,6 @@ export async function runNcaTrainingSession({
       previewDataUrl: finalPreview?.dataUrl || "",
     };
   } finally {
-    trainer.dispose();
+    if (!retainTrainer || !completed || step === 0) liveState.dispose();
   }
 }
