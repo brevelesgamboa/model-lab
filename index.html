@@ -59,7 +59,7 @@
               Lab</a
             ><a class="nav__item" data-view="saved" href="#saved"> Saved Runs</a
             ><a class="nav__item" data-view="experiments" href="#experiments">
-              Experiments</a
+              Texture Trainer</a
             ><a class="nav__item" data-view="about" href="#about"> About </a>
           </nav>
           <div class="masthead__tools" aria-label="Workbench utilities">
@@ -1203,466 +1203,326 @@
             id="view-experiments"
             class="view page-view hidden"
             data-view-panel="experiments"
-            aria-label="Experiments"
+            aria-labelledby="experiments-title"
             hidden
           >
-            <div class="simple-page studio-page">
+            <div class="simple-page trainer-page">
               <div class="page-heading">
                 <div>
-                  <h1 class="page-title">Experiments</h1>
+                  <h1 id="experiments-title" class="page-title">
+                    Texture Trainer
+                  </h1>
                   <p>
-                    Build an image basis with Quick PCA, or train a small
-                    autoencoder on compatible hardware. Training runs on this
-                    device.
+                    Crop a square texture motif, configure local Neural Cellular
+                    Automata training, or import a Texture NCA checkpoint JSON
+                    for Neural Growth.
                   </p>
-                </div>
-                <div class="page-actions">
-                  <button
-                    id="open-datasets-from-studio"
-                    class="action-button action-button--secondary"
-                    type="button"
-                  >
-                    Find open images
-                  </button>
-                  <button
-                    id="launch-custom"
-                    class="action-button action-button--secondary"
-                    type="button"
-                    disabled
-                  >
-                    Open PCA in Lab
-                  </button>
-                  <button
-                    id="launch-neural"
-                    class="action-button"
-                    type="button"
-                    disabled
-                  >
-                    Open neural in Lab
-                  </button>
                 </div>
               </div>
 
-              <div class="studio-grid studio-grid--neural">
-                <section class="panel studio-panel studio-panel--dataset">
+              <div class="trainer-grid">
+                <section
+                  class="panel trainer-panel trainer-panel--source"
+                  aria-label="Target Image and Patch Cropper"
+                >
                   <div class="panel-heading">
-                    <h2 class="panel__title">Dataset</h2>
+                    <h2 class="panel__title">Target Image &amp; Patch</h2>
                   </div>
-                  <label class="upload-zone" for="image-upload">
-                    <strong>Add image files</strong>
-                    <span
-                      >PNG / JPG / WebP · 3 to 64 files · normalized
-                      locally</span
-                    >
+
+                  <label class="upload-zone" for="trainer-image-upload">
+                    <strong>Load target image</strong>
+                    <span>PNG / JPG / WebP · single local image</span>
                   </label>
                   <input
-                    id="image-upload"
+                    id="trainer-image-upload"
                     class="visually-hidden"
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
-                    multiple
                   />
-                  <button
-                    id="add-synthetic-set"
-                    class="mini-button synthetic-set-button"
-                    type="button"
-                  >
-                    Generate 32 DigiFace model samples
-                  </button>
+                  <p id="trainer-source-meta" class="trainer-source-meta">
+                    No image loaded
+                  </p>
 
-                  <div class="draw-lab">
-                    <div class="draw-lab__header">
-                      <span>Draw a training sample</span>
-                      <label
-                        >Color
-                        <input id="draw-color" type="color" value="#ffffff"
-                      /></label>
-                      <label
-                        >Brush
-                        <input
-                          id="brush-size"
-                          type="range"
-                          min="2"
-                          max="30"
-                          value="12"
-                      /></label>
-                    </div>
+                  <div class="trainer-cropper">
                     <canvas
-                      id="draw-canvas"
+                      id="trainer-crop-canvas"
                       width="256"
                       height="256"
-                      aria-label="Drawing pad"
+                      aria-label="Square texture cropper"
                     ></canvas>
-                    <div class="draw-lab__actions">
+                    <div class="trainer-crop-controls">
+                      <label class="field field--range trainer-zoom-field">
+                        <span class="field__heading">
+                          <span>Zoom</span>
+                          <output id="trainer-crop-zoom-output">1.00×</output>
+                        </span>
+                        <input
+                          id="trainer-crop-zoom"
+                          type="range"
+                          min="1"
+                          max="6"
+                          step="0.05"
+                          value="1"
+                          disabled
+                        />
+                      </label>
                       <button
-                        id="clear-drawing"
+                        id="trainer-crop-reset"
                         class="mini-button"
                         type="button"
+                        disabled
                       >
-                        Clear pad
+                        Reset crop
                       </button>
-                      <button
-                        id="add-drawing"
-                        class="mini-button mini-button--active"
-                        type="button"
-                      >
-                        Add drawing
-                      </button>
+                    </div>
+                    <div class="trainer-patch-row">
+                      <canvas
+                        id="trainer-patch-preview"
+                        width="96"
+                        height="96"
+                        aria-label="Target patch preview"
+                      ></canvas>
+                      <div class="trainer-patch-info">
+                        <strong>Target patch preview</strong>
+                        <span id="trainer-patch-meta">No target patch</span>
+                      </div>
                     </div>
                   </div>
 
-                  <div class="dataset-count">
-                    Samples <strong id="sample-count">0 / 64</strong>
-                  </div>
-                  <div
-                    id="sample-grid"
-                    class="sample-grid"
-                    aria-live="polite"
-                  ></div>
-                  <button
-                    id="clear-dataset"
-                    class="text-button text-button--danger"
-                    type="button"
-                  >
-                    Clear dataset
-                  </button>
+                  <details id="dataset-library" class="dataset-library">
+                    <summary>Find open textures on Wikimedia Commons</summary>
+                    <p class="field__help">
+                      Optional internet access. Review each image’s source and
+                      license before use.
+                    </p>
+                    <div class="dataset-search-panel">
+                      <form
+                        id="commons-search-form"
+                        class="dataset-search-form"
+                      >
+                        <label class="field dataset-query">
+                          <span>Search terms</span>
+                          <input
+                            id="commons-search-input"
+                            type="search"
+                            value="woven fabric texture"
+                            placeholder="woven fabric texture"
+                            autocomplete="off"
+                          />
+                        </label>
+                        <label class="field dataset-license">
+                          <span>License filter</span>
+                          <select id="commons-license-filter">
+                            <option value="reusable">Reusable results</option>
+                            <option value="public-domain">
+                              Public domain / CC0
+                            </option>
+                            <option value="cc-by">CC BY</option>
+                            <option value="cc-by-sa">CC BY-SA</option>
+                            <option value="all">Show all metadata</option>
+                          </select>
+                        </label>
+                        <button
+                          id="commons-search-button"
+                          class="action-button"
+                          type="submit"
+                        >
+                          Search
+                        </button>
+                      </form>
+                      <p id="commons-status" class="dataset-status">
+                        Search uses the Wikimedia Commons API. Internet access
+                        is required.
+                      </p>
+                      <div id="commons-results" class="commons-results"></div>
+                    </div>
+                  </details>
                 </section>
 
                 <section
-                  class="panel studio-panel studio-panel--training studio-panel--training-main"
+                  class="panel trainer-panel trainer-panel--config"
+                  aria-label="Training Configuration and Controls"
                 >
                   <div class="panel-heading">
-                    <h2 class="panel__title">Training</h2>
+                    <h2 class="panel__title">Training Configuration</h2>
                   </div>
 
                   <label class="field">
                     <span>Model name</span>
                     <input
-                      id="custom-model-name"
+                      id="trainer-model-name"
                       type="text"
-                      maxlength="32"
-                      value="My model"
+                      maxlength="48"
+                      value="Custom Texture"
                       spellcheck="false"
                     />
                   </label>
 
                   <label class="field">
-                    <span>Training engine</span>
-                    <select id="training-engine">
-                      <option value="pca" selected>Quick PCA</option>
-                      <option value="neural">Neural autoencoder</option>
+                    <span>Training grid resolution</span>
+                    <select id="trainer-grid-size">
+                      <option value="48">48×48 (Draft)</option>
+                      <option value="64" selected>64×64 (Balanced)</option>
+                      <option value="96">96×96 (Detailed)</option>
                     </select>
                   </label>
 
-                  <div
-                    id="neural-training-controls"
-                    class="neural-training-controls"
-                  >
-                    <dl class="training-configuration">
-                      <div>
-                        <dt>Architecture</dt>
-                        <dd>Convolutional autoencoder</dd>
-                      </div>
-                      <div>
-                        <dt>Input</dt>
-                        <dd>128 × 128 RGB</dd>
-                      </div>
-                      <div>
-                        <dt>Feature dimensions</dt>
-                        <dd>64</dd>
-                      </div>
-                      <div>
-                        <dt>Training limit</dt>
-                        <dd>Up to 5 minutes</dd>
-                      </div>
-                      <div>
-                        <dt>Output treatment</dt>
-                        <dd>Square-pixel displacement</dd>
-                      </div>
-                    </dl>
+                  <label class="field">
+                    <span>Loss / feature engine</span>
+                    <select id="trainer-loss-engine">
+                      <option value="pyramid-patch-ot" selected>
+                        Pyramid Patch OT
+                      </option>
+                      <option value="mobilenet">
+                        Perceptual CNN (MobileNet)
+                      </option>
+                      <option value="fast-random-gram">
+                        Fast Random Gram
+                      </option>
+                    </select>
+                  </label>
 
-                    <div class="hardware-benchmark-card">
-                      <div>
-                        <span>Training backend</span>
-                        <strong id="training-backend">Not benchmarked</strong>
-                      </div>
-                      <div>
-                        <span>Speed class</span>
-                        <strong id="training-speed">—</strong>
-                      </div>
-                      <div>
-                        <span>Recommended</span>
-                        <strong id="training-recommended">—</strong>
-                      </div>
-                      <button
-                        id="benchmark-training"
-                        class="mini-button"
-                        type="button"
-                      >
-                        Check neural training access
-                      </button>
-                    </div>
-                  </div>
-
-                  <div
-                    id="pca-training-controls"
-                    class="pca-training-controls"
-                    hidden
-                  >
-                    <label class="field">
-                      <span>PCA input resolution</span>
-                      <input type="text" value="48 × 48 RGB" disabled />
-                    </label>
-                    <label class="field field--range">
-                      <span class="field__heading"
-                        ><span>Principal components</span
-                        ><output id="studio-components-output">4</output></span
-                      >
-                      <input
-                        id="studio-components"
-                        type="range"
-                        min="2"
-                        max="8"
-                        step="1"
-                        value="4"
-                      />
-                    </label>
-                  </div>
-
-                  <div id="training-note" class="training-note">
-                    <strong>Quick PCA path</strong>
+                  <div id="trainer-engine-note" class="trainer-note">
+                    <strong>Pyramid Patch OT</strong>
                     <p>
-                      Quick PCA stays available on ordinary devices. The 128px
-                      datamosh autoencoder is a five-minute quality run reserved
-                      for hardware that passes the FAST WebGL check.
+                      Built-in zero-download μNCA-style multi-scale patch
+                      optimal transport using bundled TensorFlow.js.
                     </p>
                   </div>
 
-                  <div class="training-actions-main">
+                  <div class="trainer-actions-main">
                     <button
-                      id="train-model"
-                      class="action-button action-button--wide"
+                      id="trainer-start"
+                      class="action-button"
                       type="button"
                     >
-                      Train quick PCA model
+                      Start Training
                     </button>
                     <button
-                      id="stop-training"
+                      id="trainer-stop"
                       class="mini-button text-button--danger"
                       type="button"
-                      hidden
+                      disabled
                     >
-                      Stop training
+                      Stop Training
                     </button>
                   </div>
+
                   <progress
-                    id="training-progress"
+                    id="trainer-progress"
                     class="training-progress"
                     max="100"
                     value="0"
                   ></progress>
-                  <p id="training-status" class="training-status" role="status">
-                    PCA needs at least 3 images.
+                  <p id="trainer-status" class="training-status" role="status">
+                    Load a target image to crop a patch, or import an existing
+                    checkpoint JSON.
                   </p>
 
-                  <div
-                    id="pca-model-file-actions"
-                    class="model-file-actions"
-                    hidden
-                  >
-                    <button
-                      id="export-model"
-                      class="mini-button"
-                      type="button"
-                      disabled
-                    >
-                      Export PCA JSON
-                    </button>
-                    <label class="mini-button" for="import-model"
-                      >Import PCA JSON</label
+                  <div class="trainer-checkpoint-actions">
+                    <label class="mini-button" for="trainer-import-json"
+                      >Import Checkpoint JSON</label
                     >
                     <input
-                      id="import-model"
+                      id="trainer-import-json"
                       class="visually-hidden"
                       type="file"
                       accept="application/json,.json"
                     />
                     <button
-                      id="delete-model"
+                      id="trainer-export-json"
                       class="mini-button"
                       type="button"
                       disabled
                     >
-                      Delete PCA model
+                      Export JSON
                     </button>
-                  </div>
-                  <div class="model-file-actions">
                     <button
-                      id="delete-neural-model"
-                      class="mini-button"
+                      id="trainer-open-lab"
+                      class="action-button"
                       type="button"
                       disabled
                     >
-                      Delete neural model
+                      Open in Lab
                     </button>
                   </div>
                 </section>
 
                 <aside
-                  class="panel studio-panel studio-panel--analysis studio-panel--analysis-main"
+                  class="panel trainer-panel trainer-panel--telemetry"
+                  aria-label="Live Preview, Telemetry and Saved Checkpoints"
                 >
                   <div class="panel-heading">
-                    <h2 class="panel__title">Analysis</h2>
+                    <h2 class="panel__title">Preview &amp; Checkpoints</h2>
                   </div>
 
-                  <section id="neural-analysis-block">
-                    <dl class="stats-list studio-stats">
-                      <div>
-                        <dt>Status</dt>
-                        <dd id="neural-status">Not trained</dd>
-                      </div>
-                      <div>
-                        <dt>Name</dt>
-                        <dd id="neural-id">—</dd>
-                      </div>
-                      <div>
-                        <dt>Profile</dt>
-                        <dd id="neural-profile-stat">—</dd>
-                      </div>
-                      <div>
-                        <dt>Objective</dt>
-                        <dd id="neural-objective-stat">—</dd>
-                      </div>
-                      <div>
-                        <dt>Training samples</dt>
-                        <dd id="neural-samples">—</dd>
-                      </div>
-                      <div>
-                        <dt>Feature dimensions</dt>
-                        <dd id="neural-latent">—</dd>
-                      </div>
-                      <div>
-                        <dt>Backend</dt>
-                        <dd id="neural-backend-stat">—</dd>
-                      </div>
-                      <div>
-                        <dt>Best loss</dt>
-                        <dd id="neural-loss">—</dd>
-                      </div>
-                      <div>
-                        <dt>Created</dt>
-                        <dd id="neural-created">—</dd>
-                      </div>
-                    </dl>
-
-                    <div class="variance-chart-wrap">
-                      <span>Training loss</span>
+                  <div class="trainer-visuals">
+                    <div class="trainer-visual-slot">
+                      <span>Live preview (128×128)</span>
                       <canvas
-                        id="training-loss-chart"
-                        width="360"
-                        height="180"
-                        aria-label="Neural training loss chart"
+                        id="trainer-live-preview"
+                        width="128"
+                        height="128"
+                        aria-label="Live NCA training preview"
                       ></canvas>
                     </div>
-                  </section>
-
-                  <section id="pca-analysis-block" hidden>
-                    <dl class="stats-list studio-stats">
-                      <div>
-                        <dt>Status</dt>
-                        <dd id="custom-status">Not trained</dd>
-                      </div>
-                      <div>
-                        <dt>Name</dt>
-                        <dd id="custom-id">—</dd>
-                      </div>
-                      <div>
-                        <dt>Training samples</dt>
-                        <dd id="custom-samples">—</dd>
-                      </div>
-                      <div>
-                        <dt>Components</dt>
-                        <dd id="custom-components">—</dd>
-                      </div>
-                      <div>
-                        <dt>Variance retained</dt>
-                        <dd id="custom-variance">—</dd>
-                      </div>
-                      <div>
-                        <dt>Created</dt>
-                        <dd id="custom-created">—</dd>
-                      </div>
-                    </dl>
-                    <div class="variance-chart-wrap">
-                      <span>Explained variance by component</span>
+                    <div class="trainer-visual-slot trainer-visual-slot--chart">
+                      <span>Loss curve</span>
                       <canvas
-                        id="variance-chart"
-                        width="360"
-                        height="180"
-                        aria-label="Explained variance chart"
+                        id="trainer-loss-chart"
+                        width="320"
+                        height="140"
+                        aria-label="Training loss chart"
                       ></canvas>
                     </div>
-                  </section>
-
-                  <div class="studio-explanation">
-                    <strong>About these models</strong>
-                    <p>
-                      PCA is the quick linear baseline. The autoencoder learns a
-                      nonlinear reconstruction space and applies square-pixel
-                      displacement in the Lab. Training and inference remain
-                      local.
-                    </p>
                   </div>
+
+                  <dl class="stats-list trainer-telemetry">
+                    <div>
+                      <dt>Status</dt>
+                      <dd id="trainer-stat-status">Idle</dd>
+                    </div>
+                    <div>
+                      <dt>Backend</dt>
+                      <dd id="trainer-stat-backend">Standby</dd>
+                    </div>
+                    <div>
+                      <dt>Grid size</dt>
+                      <dd id="trainer-stat-grid">64 × 64</dd>
+                    </div>
+                    <div>
+                      <dt>Engine</dt>
+                      <dd id="trainer-stat-engine">Pyramid Patch OT</dd>
+                    </div>
+                    <div>
+                      <dt>Step</dt>
+                      <dd id="trainer-stat-step">0</dd>
+                    </div>
+                    <div>
+                      <dt>Loss</dt>
+                      <dd id="trainer-stat-loss">—</dd>
+                    </div>
+                    <div>
+                      <dt>Elapsed time</dt>
+                      <dd id="trainer-stat-elapsed">0.0 s</dd>
+                    </div>
+                    <div>
+                      <dt>Tensor count</dt>
+                      <dd id="trainer-stat-tensors">0</dd>
+                    </div>
+                  </dl>
+
+                  <div class="trainer-checkpoints-head">
+                    <h3>Saved checkpoints</h3>
+                    <span id="trainer-checkpoints-count">0 saved</span>
+                  </div>
+                  <div
+                    id="trainer-checkpoint-list"
+                    class="trainer-checkpoint-list"
+                    aria-live="polite"
+                  ></div>
                 </aside>
               </div>
-              <details id="dataset-library" class="dataset-library">
-                <summary>Find images on Wikimedia Commons</summary>
-                <p class="field__help">
-                  Optional internet access. Review each image’s source and
-                  license before use.
-                </p>
-                <section class="panel dataset-search-panel">
-                  <div class="panel-heading">
-                    <h2 class="panel__title">Wikimedia Commons Search</h2>
-                  </div>
-                  <form id="commons-search-form" class="dataset-search-form">
-                    <label class="field dataset-query">
-                      <span>Search terms</span>
-                      <input
-                        id="commons-search-input"
-                        type="search"
-                        value="portrait photography"
-                        placeholder="portrait photography"
-                        autocomplete="off"
-                      />
-                    </label>
-                    <label class="field dataset-license">
-                      <span>License filter</span>
-                      <select id="commons-license-filter">
-                        <option value="reusable">Reusable results</option>
-                        <option value="public-domain">
-                          Public domain / CC0
-                        </option>
-                        <option value="cc-by">CC BY</option>
-                        <option value="cc-by-sa">CC BY-SA</option>
-                        <option value="all">Show all metadata</option>
-                      </select>
-                    </label>
-                    <button
-                      id="commons-search-button"
-                      class="action-button"
-                      type="submit"
-                    >
-                      Search
-                    </button>
-                  </form>
-                  <p id="commons-status" class="dataset-status">
-                    Search uses the wikimedia commons mediawiki api. internet
-                    access is required.
-                  </p>
-                  <div id="commons-results" class="commons-results"></div>
-                </section>
-              </details>
             </div>
           </section>
           <section
@@ -1789,15 +1649,15 @@
                   </div>
                 </article>
                 <article class="about-card">
-                  <h2>Your own image model</h2>
+                  <h2>Train your own Texture NCA</h2>
                   <p>
-                    Use images or drawings in Experiments. Quick PCA builds a
-                    linear image model; the neural option learns a
-                    reconstruction model on compatible hardware.
+                    Upload an image or search Wikimedia Commons in Texture
+                    Trainer, crop a square texture patch, and train or import a
+                    Texture NCA checkpoint to run inside Neural Growth.
                   </p>
                   <div class="about-actions">
                     <a href="#experiments" class="action-button"
-                      >Open Experiments</a
+                      >Open Texture Trainer</a
                     >
                   </div>
                 </article>

@@ -97,8 +97,10 @@ for (const width of [360, 900, 1440]) {
       ),
     ).toBe(true);
     await page.locator('[data-view="experiments"]').click();
-    await expect(page.locator("#view-experiments")).toContainText("Training");
-    await expect(page.locator("#train-model")).toBeVisible();
+    await expect(page.locator("#view-experiments")).toContainText(
+      "Texture Trainer",
+    );
+    await expect(page.locator("#trainer-start")).toBeVisible();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -115,10 +117,55 @@ test("legacy links open working views and their controller targets", async ({
   await expect(page.locator("#archive-grid")).toBeVisible();
   await expect(page.locator("#view-saved")).toContainText("No saved runs yet");
   await page.locator('[data-view="experiments"]').click();
-  for (const id of ["train-model", "draw-canvas"]) {
+  for (const id of [
+    "trainer-start",
+    "trainer-crop-canvas",
+    "trainer-patch-preview",
+  ]) {
     await expect(page.locator("#" + id)).toHaveCount(1);
     await expect(page.locator("#" + id)).toBeVisible();
   }
   await page.locator('[data-view="about"]').click();
   await expect(page.locator(".about-card")).toHaveCount(8);
+});
+
+test("retired model storage keys and saved runs degrade safely without errors", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await page.evaluate(() => {
+    localStorage.setItem("latent-field-custom-pca-v1", "{corrupt-legacy");
+    localStorage.setItem(
+      "latent-field-saved-runs-v1",
+      JSON.stringify([
+        {
+          id: "RUN-000001",
+          modelId: "custom-pca",
+          modelName: "Legacy PCA",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          parameters: {},
+        },
+        {
+          id: "RUN-000002",
+          modelId: "local-neural",
+          modelName: "Legacy Autoencoder",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          parameters: {},
+        },
+      ]),
+    );
+  });
+  await page.reload();
+  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await page.locator('[data-view="saved"]').click();
+  await expect(page.locator(".run-card")).toHaveCount(2);
+  await page
+    .locator(".run-card")
+    .first()
+    .getByRole("button", { name: "Restore", exact: true })
+    .click();
+  await expect(page.locator("#view-experiments")).toBeVisible();
+  expect(errors).toEqual([]);
 });

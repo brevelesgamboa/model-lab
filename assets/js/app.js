@@ -49,7 +49,7 @@ import {
   AudioVisualizerOverlay,
   initVisualizerUi,
 } from "./audio/visualizer-overlay.js";
-import { createStudioController } from "./studio/studio-controller.js";
+import { createNcaTrainerController } from "./studio/nca-trainer-controller.js";
 import { collectElements } from "./app/dom-elements.js";
 import {
   createArchiveController,
@@ -182,7 +182,7 @@ const navigation = createNavigationController({
     playback.sync();
     growthController.update();
     if (view === "saved") archiveController.render();
-    if (view === "experiments") studioController.refreshPanels();
+    if (view === "experiments") void ncaTrainerController.refreshPanels();
     if (view === "lab") renderCurrentFrame({ forceAnalysis: true });
     setStatus(`${view.toUpperCase()} VIEW`);
   },
@@ -402,15 +402,63 @@ function acceptRenderedFrame({
   return latestRender;
 }
 
-const studioController = createStudioController({
+function syncTrainerCheckpointsToGrowth(records) {
+  const growth = registry.get("neural-growth");
+  if (!growth?.registerCustomCheckpoint) return;
+  for (const record of records) {
+    try {
+      growth.registerCustomCheckpoint(record);
+    } catch {
+      // Ignore corrupt records when syncing into Neural Growth.
+    }
+  }
+  if (currentModel?.id === "neural-growth") {
+    controlsController.render();
+  }
+}
+
+function openCheckpointInLab(record) {
+  const growth = registry.get("neural-growth");
+  if (!growth?.registerCustomCheckpoint) return null;
+  const patternId = growth.registerCustomCheckpoint(record);
+  const base =
+    currentModel?.id === "neural-growth"
+      ? currentParameters
+      : modelParameterState.get("neural-growth") || defaultParameters(growth);
+  const next = sanitizedStoredParameters(growth, {
+    ...base,
+    pattern: patternId,
+    seed: record.checkpoint?.startup?.seed ?? base.seed ?? 1,
+  });
+  if (currentModel?.id === "neural-growth") {
+    currentParameters = deepClone(next);
+  }
+  modelParameterState.set("neural-growth", deepClone(next));
+  growth.onParameterChange("pattern", patternId);
+  navigate("lab");
+  selectModel("neural-growth");
+  setStatus(
+    `${record.name || record.checkpoint?.name || "Custom NCA"} opened in Lab`,
+  );
+  return patternId;
+}
+
+const ncaTrainerController = createNcaTrainerController({
   elements,
-  registry,
-  getCurrentModel: () => currentModel,
-  defaultParameters,
-  refreshModelOptions,
-  selectModel,
-  navigate,
-  updateResourceStatus,
+  openInLab: openCheckpointInLab,
+  onCheckpointsChanged: syncTrainerCheckpointsToGrowth,
+  onCheckpointDeleted(id) {
+    const growth = registry.get("neural-growth");
+    growth?.removeCustomCheckpoint?.(id);
+    if (currentModel?.id === "neural-growth") {
+      currentParameters = sanitizedStoredParameters(
+        currentModel,
+        currentParameters,
+      );
+      modelParameterState.set("neural-growth", deepClone(currentParameters));
+      controlsController.render();
+    }
+  },
   setStatus,
   formatArchiveTime,
   withExclusiveCompute,
@@ -1066,7 +1114,7 @@ function selectModel(modelId, { log = true, preserveTime = false } = {}) {
   const nextModel = registry.get(modelId);
   if (!nextModel || !nextModel.available) {
     navigate("experiments");
-    setStatus("BUILD OR IMPORT A LOCAL MODEL IN EXPERIMENTS");
+    setStatus("MODEL UNAVAILABLE; TRAIN OR IMPORT IN TEXTURE TRAINER");
     return false;
   }
 
@@ -1720,13 +1768,15 @@ function navigate(view, updateHash = true) {
 
 function restoreRun(record) {
   if (gifEncoding || hqRendering || playback.isSuspended()) return;
-  const model = registry.get(record.modelId);
+  const model = registry.get(record?.modelId);
   if (!model?.available) {
+    const label = record?.modelName || record?.modelId || "Saved model";
     terminal(
       "RESTORE",
-      `${record.modelName} is not currently available`,
+      `${label} is no longer available`,
       "warning",
     );
+    setStatus(`${label} is unavailable; use Texture Trainer`);
     navigate("experiments");
     return;
   }
@@ -1948,7 +1998,7 @@ function initialize() {
   initializeWorkbenchShell(elements);
   initializeQualityControls();
   initializeFractalToolOptions();
-  studioController.initialize();
+  ncaTrainerController.initialize();
   refreshModelOptions(currentModel.id);
   currentParameters = defaultParameters(currentModel);
   currentLfoState = defaultLfoState(currentModel);
@@ -1984,7 +2034,7 @@ window.addEventListener("beforeunload", () => {
   registry.dispose();
   rhythmController.stop();
   cancelAnimationFrame(animationHandle);
-  studioController.dispose();
+  ncaTrainerController.dispose();
   archiveController.dispose();
   hqGallery.dispose();
   growthController.dispose();

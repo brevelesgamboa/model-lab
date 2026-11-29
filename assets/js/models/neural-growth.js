@@ -80,6 +80,7 @@ export class NeuralGrowthModel {
     this._load = load;
     this._createRuntime = createRuntime;
     this._checkpoints = new Map();
+    this._customPatterns = new Map();
     this._activePattern = null;
     this._requestedPattern = DEFAULT_PATTERN;
     this._loadingPattern = false;
@@ -158,22 +159,89 @@ export class NeuralGrowthModel {
     return this.controlsForParameters(this._parameters);
   }
 
+  _getPattern(id) {
+    return this._customPatterns.get(id) || getPattern(id);
+  }
+
+  registerCustomCheckpoint(record) {
+    const raw = record?.checkpoint || record;
+    const validated = validateCheckpoint(raw);
+    const baseId = String(record?.id || validated.id);
+    const patternId = baseId.startsWith("custom:")
+      ? baseId
+      : `custom:${baseId}`;
+    const displayName = String(record?.name || validated.name).trim();
+    const descriptor = Object.freeze({
+      id: patternId,
+      technicalId: validated.id,
+      name: displayName,
+      pack: "Custom Trainer",
+      category: "custom",
+      startup: validated.startup,
+      checkpointData: validated,
+      technicalInfo: Object.freeze({
+        architecture:
+          "12 state channels → 48 fixed-filter features → 96 ReLU units → 12 state deltas",
+        inferenceFramework: "Native WebGL2 · quantized RGBA8",
+        inferenceBackend: "WebGL2 required; half the cells update each step",
+        browserInput: "Seeded update schedule; toroidal 128² or 256² grid",
+        browserOutput:
+          "RGB state projection; spectral palette is display-only",
+        title: `${displayName} · Custom Trainer`,
+        objective: record?.engine
+          ? `Custom Texture NCA (${record.engine})`
+          : "Imported Texture NCA checkpoint (latent-field-texture-nca-v1)",
+        reference: "User-trained or imported Texture NCA checkpoint",
+        license: "User-provided checkpoint",
+      }),
+    });
+    this._customPatterns.set(patternId, descriptor);
+    this._checkpoints.set(patternId, validated);
+    if (this._activePattern === patternId) {
+      this._needsRuntime = true;
+    }
+    return patternId;
+  }
+
+  removeCustomCheckpoint(id) {
+    const baseId = String(id || "");
+    const patternId = baseId.startsWith("custom:")
+      ? baseId
+      : `custom:${baseId}`;
+    this._customPatterns.delete(patternId);
+    this._checkpoints.delete(patternId);
+    if (this._requestedPattern === patternId) {
+      this.onParameterChange("pattern", DEFAULT_PATTERN);
+    }
+    if (this._parameters?.pattern === patternId) {
+      this._parameters.pattern = DEFAULT_PATTERN;
+    }
+  }
+
   controlsForParameters() {
+    const allPatterns = [...PATTERNS, ...this._customPatterns.values()];
     return [
       {
         key: "pattern",
         label: "PATTERN",
         type: "select",
         default: DEFAULT_PATTERN,
-        options: PATTERNS.map(({ id, name, pack }) => ({
+        options: allPatterns.map(({ id, name, pack }) => ({
           value: id,
           label: `${pack} · ${name}`,
         })),
         help: "Changing pattern loads its checkpoint and restarts once. Failed loads retain the current field; use Restart to retry.",
         getGuidance: (value) => {
-          const pattern = PATTERNS.find((entry) => entry.id === value);
+          const pattern = allPatterns.find((entry) => entry.id === value);
           if (!pattern) return null;
           const category = pattern.category;
+          if (category === "custom") {
+            return {
+              compute: "balanced",
+              tag: "custom nca",
+              text: "User-trained or imported Texture NCA checkpoint.",
+            };
+          }
           if (category === "inception") {
             return {
               compute: "balanced",
@@ -1340,7 +1408,8 @@ export class NeuralGrowthModel {
     return this._parameters;
   }
   get technicalInfo() {
-    return getPattern(this._activePattern || DEFAULT_PATTERN).technicalInfo;
+    return this._getPattern(this._activePattern || DEFAULT_PATTERN)
+      .technicalInfo;
   }
   get capabilities() {
     return this._capabilities;
@@ -1411,7 +1480,7 @@ export class NeuralGrowthModel {
 
   parameterDefaultsForChange(key, value) {
     if (key === "pattern") {
-      const startup = getPattern(value).startup;
+      const startup = this._getPattern(value).startup;
       if (!startup) return null;
       return { seed: startup.seed };
     }
@@ -1744,7 +1813,7 @@ export class NeuralGrowthModel {
     }
     if (key !== "pattern" || value === this._requestedPattern) return false;
     this.cancelAudio({ all: true, reason: "pattern-change" });
-    getPattern(value);
+    this._getPattern(value);
     this._requestedPattern = value;
     this._epoch += 1;
     this._abort?.abort();
@@ -1785,8 +1854,9 @@ export class NeuralGrowthModel {
           this._runtime.draw(canvas, this._parameters.palette);
         return this._result();
       }
-      const pattern = getPattern(parameters.pattern);
-      let checkpoint = this._checkpoints.get(pattern.id);
+      const pattern = this._getPattern(parameters.pattern);
+      let checkpoint =
+        this._checkpoints.get(pattern.id) || pattern.checkpointData;
       if (!checkpoint) {
         const abort = new AbortController();
         this._abort = abort;
@@ -2769,5 +2839,6 @@ export class NeuralGrowthModel {
     this._runtime?.dispose();
     this._runtime = null;
     this._checkpoints.clear();
+    this._customPatterns.clear();
   }
 }
