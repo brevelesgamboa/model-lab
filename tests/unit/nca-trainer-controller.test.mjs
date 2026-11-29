@@ -124,6 +124,7 @@ function setup(t, options = {}) {
       "trainerLivePreview",
       "trainerCheckpointList",
       "trainerStatStep",
+      "trainerStatTensors",
     ].map((name) => [name, new Element()]),
   );
   const store = createNcaTrainerStore({ indexedDB: null });
@@ -198,9 +199,12 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
   const weights = [new Float32Array([0.1234]), new Float32Array([0.9876])];
   const pool = [new Float32Array([0.5678])];
   let released = false;
+  let tensors = 94;
   const trainingState = {
+    trainer: { getTensorCount: () => tensors },
     dispose() {
       released = true;
+      tensors = 7;
     },
   };
   const { controller, elements, store } = setup(t, {
@@ -217,6 +221,7 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
         previewDataUrl: preview.dataUrl,
         step,
         loss: 0.1,
+        validation: { kind: "ema", iteration: step - 1, loss: 0.09 },
         trainingState,
         resumeState: {
           id: result.id,
@@ -247,6 +252,8 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
   assert.equal(calls[0].patch.height, 128);
   assert.equal(elements.trainerStatStep.textContent, "400");
   assert.equal(elements.trainerContinue.disabled, false);
+  assert.match(elements.trainerStatus.textContent, /validated best EMA checkpoint from step 399/);
+  assert.equal(elements.trainerStatTensors.textContent, "94");
   const before = await store.getCheckpoint("trained-texture");
   assert.notEqual(before.previewThumbnailDataUrl, before.thumbnailDataUrl);
   assert.equal(
@@ -278,6 +285,7 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
   assert.equal(elements.trainerContinue.disabled, true);
   assert.equal(await controller.continueTraining(), false);
   assert.equal(released, true);
+  assert.equal(elements.trainerStatTensors.textContent, "7", "config changes refresh disposed continuation telemetry immediately");
 });
 
 test("starting weights resolve all shipped paths, skip fetch for scratch, and report failures", async () => {

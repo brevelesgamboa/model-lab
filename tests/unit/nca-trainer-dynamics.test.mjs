@@ -245,6 +245,9 @@ test("Continue retains the same Adam instance and moment slots, weights, pool, a
       created++;
       return createNcaTrainer(t, p, {
         ...options,
+        evaluateCheckpoint: async () => ({ samples: [48, 96].map((age) => ({
+          age, loss: 1, contrast: 0.2, coarseContrast: 0.1,
+        })) }),
         poolSize: 2,
         minUnroll: 1,
         maxUnroll: 1,

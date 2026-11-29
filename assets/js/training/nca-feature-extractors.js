@@ -287,6 +287,51 @@ function alignSortedTarget(tf, sortedTarget, sampleCount) {
     .reshape([batch, projections, sampleCount]);
 }
 
+/** Frozen projections and target quantiles; only prediction sorts run on the tape. */
+export function createTargetProjectionBank(
+  tf,
+  target,
+  { sets = 8, projections = 24, maxSamples = 1024, seed = 101 } = {},
+) {
+  const random = createRandom(seed);
+  const [, height, width, channels] = target.shape;
+  const strideFor = (h, w) => Math.max(1, Math.ceil(Math.sqrt(h * w / maxSamples)));
+  const targetStride = strideFor(height, width);
+  const entries = tf.tidy(() => Array.from(
+    { length: Math.max(1, Math.min(16, sets)) },
+    () => {
+      const phaseY = random(), phaseX = random();
+      const kernel = createStructuredPatchProjections(tf, channels, projections, random);
+      const sorted = projectAndSortSlices(
+        tf, target, kernel, targetStride,
+        Math.floor(phaseY * targetStride), Math.floor(phaseX * targetStride), false,
+      );
+      return { kernel, sorted, phaseY, phaseX };
+    },
+  ));
+  let disposed = false;
+  return {
+    entries: Object.freeze(entries),
+    loss(prediction, index = 0) {
+      if (disposed) throw new Error("Target projection bank has been disposed.");
+      return tf.tidy(() => {
+        const entry = entries[((index % entries.length) + entries.length) % entries.length];
+        const stride = strideFor(prediction.shape[1], prediction.shape[2]);
+        const sorted = projectAndSortSlices(
+          tf, prediction, entry.kernel, stride,
+          Math.floor(entry.phaseY * stride), Math.floor(entry.phaseX * stride), true,
+        );
+        return sorted.sub(alignSortedTarget(tf, entry.sorted, sorted.shape[2])).square().mean();
+      });
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const entry of entries) tf.dispose([entry.kernel, entry.sorted]);
+    },
+  };
+}
+
 function spatialDiffStats(tf, rgb, offset = 1) {
   const [batch, height, width] = rgb.shape;
   const dx = offset % width;
@@ -376,9 +421,9 @@ function createPyramidOtExtractor(
     maxLevels = 4,
     projections = 24,
     maxSamplesPerScale = 1024,
+    projectionSets = 8,
   } = {},
 ) {
-  const random = createRandom(seed + 101);
   const g5x5 = buildGaussian5x5Kernel(tf, 3);
   const patchKernel = buildPatch3x3Kernel(tf, 3);
 
@@ -464,11 +509,18 @@ function createPyramidOtExtractor(
     );
   }
 
+  const banks = targetLevels.map((level, index) => createTargetProjectionBank(tf, level.normPatches, {
+    projections, sets: projectionSets, maxSamples: maxSamplesPerScale, seed: seed + 101 + index,
+  }));
+  // Quantiles replace full-resolution target descriptors after initialization.
+  for (const level of targetLevels) level.normPatches.dispose();
+  let iteration = 0;
+
   return {
     engine: "pyramid-patch-ot",
     description:
       "Normalized multi-scale Gaussian pyramid Sliced OT + spatial structure",
-    loss(predRgb) {
+    loss(predRgb, { projectionIndex = iteration++ } = {}) {
       return tf.tidy(() => {
         const predLevels = extractLevels(predRgb);
         const terms = [];
@@ -480,46 +532,7 @@ function createPyramidOtExtractor(
           const pred = predLevels[i];
           const target = targetLevels[i];
           const normPredPatches = pred.centered.div(target.patchStd);
-          const area = pred.height * pred.width;
-          const stride = Math.max(
-            1,
-            Math.ceil(Math.sqrt(area / maxSamplesPerScale)),
-          );
-          const shiftY = Math.floor(random() * stride);
-          const shiftX = Math.floor(random() * stride);
-          const projKernel = createStructuredPatchProjections(
-            tf,
-            27,
-            projections,
-            random,
-          );
-          const sortedPred = projectAndSortSlices(
-            tf,
-            normPredPatches,
-            projKernel,
-            stride,
-            shiftY,
-            shiftX,
-            true,
-          );
-          const sortedTarget = projectAndSortSlices(
-            tf,
-            target.normPatches,
-            projKernel,
-            Math.max(
-              1,
-              Math.ceil(
-                Math.sqrt((target.height * target.width) / maxSamplesPerScale),
-              ),
-            ),
-            shiftY,
-            shiftX,
-            false,
-          );
-          const otLoss = sortedPred
-            .sub(alignSortedTarget(tf, sortedTarget, sortedPred.shape[2]))
-            .square()
-            .mean();
+          const otLoss = banks[i].loss(normPredPatches, projectionIndex);
           const gramLoss = pred.patchGram
             .sub(target.patchGram)
             .square()
@@ -545,6 +558,7 @@ function createPyramidOtExtractor(
       });
     },
     dispose() {
+      for (const bank of banks) bank.dispose();
       for (const tensor of disposableTensors) {
         try {
           tensor.dispose();
@@ -836,6 +850,7 @@ async function createMobileNetExtractor(
     seed = 20261006,
     projections = 20,
     maxSamplesPerBlock = 512,
+    projectionSets = 8,
     pad = MOBILENET_PAD_SIZE,
     sampleSize = Math.min(targetRgb.shape[1], targetRgb.shape[2]),
     modelUrl = MOBILENET_CDN_URL,
@@ -845,7 +860,6 @@ async function createMobileNetExtractor(
     onStatus = null,
   } = {},
 ) {
-  const random = createRandom(seed + 303);
   const {
     model: featureModel,
     fromCache,
@@ -900,6 +914,12 @@ async function createMobileNetExtractor(
       };
     }),
   );
+  tf.dispose(targetBlocks);
+  const banks = targetStats.map((stat, index) => createTargetProjectionBank(tf, stat.normBlock, {
+    projections, sets: projectionSets, maxSamples: maxSamplesPerBlock, seed: seed + 303 + index,
+  }));
+  for (const stat of targetStats) stat.normBlock.dispose();
+  let iteration = 0;
   const targetRgbDiffs = tf.tidy(() => spatialDiffStats(tf, targetRgb));
   const targetDiffScale = tf.tidy(() =>
     targetRgbDiffs.diffX
@@ -911,13 +931,12 @@ async function createMobileNetExtractor(
   );
 
   const disposableTensors = [
-    ...targetBlocks,
     targetRgbDiffs.diffX,
     targetRgbDiffs.diffY,
     targetDiffScale,
   ];
   for (const stat of targetStats) {
-    disposableTensors.push(stat.std, stat.normBlock, stat.gram, stat.gramScale);
+    disposableTensors.push(stat.std, stat.gram, stat.gramScale);
   }
 
   return {
@@ -926,11 +945,12 @@ async function createMobileNetExtractor(
     layerNames,
     description:
       "Toroidally padded, upsampled & border-cropped MobileNetV1 perceptual extractor",
-    loss(predRgb) {
+    loss(predRgb, { projectionIndex = iteration++ } = {}) {
       return tf.tidy(() => {
         const [, h, w] = predRgb.shape;
-        const shiftY = Math.floor(random() * h);
-        const shiftX = Math.floor(random() * w);
+        const rollRandom = createRandom(seed + 707 + projectionIndex);
+        const shiftY = Math.floor(rollRandom() * h);
+        const shiftX = Math.floor(rollRandom() * w);
         const predBlocks = applyCroppedFeatureModel(predRgb, shiftY, shiftX);
         const terms = [];
         const count = Math.min(predBlocks.length, targetStats.length);
@@ -944,50 +964,7 @@ async function createMobileNetExtractor(
             .mean()
             .div(stat.gramScale);
 
-          const [, bh, bw, channels] = normPred.shape;
-          const area = bh * bw;
-          const stride = Math.max(
-            1,
-            Math.ceil(Math.sqrt(area / maxSamplesPerBlock)),
-          );
-          const sliceShiftY = Math.floor(random() * stride);
-          const sliceShiftX = Math.floor(random() * stride);
-          const projKernel = createStructuredPatchProjections(
-            tf,
-            channels,
-            projections,
-            random,
-          );
-          const sortedPred = projectAndSortSlices(
-            tf,
-            normPred,
-            projKernel,
-            stride,
-            sliceShiftY,
-            sliceShiftX,
-            true,
-          );
-          const sortedTarget = projectAndSortSlices(
-            tf,
-            stat.normBlock,
-            projKernel,
-            Math.max(
-              1,
-              Math.ceil(
-                Math.sqrt(
-                  (stat.normBlock.shape[1] * stat.normBlock.shape[2]) /
-                    maxSamplesPerBlock,
-                ),
-              ),
-            ),
-            sliceShiftY,
-            sliceShiftX,
-            false,
-          );
-          const otLoss = sortedPred
-            .sub(alignSortedTarget(tf, sortedTarget, sortedPred.shape[2]))
-            .square()
-            .mean();
+          const otLoss = banks[i].loss(normPred, projectionIndex);
           terms.push(gramLoss.add(otLoss.mul(0.35)).mul(stat.weight));
         }
         const predDiffs = spatialDiffStats(tf, predRgb);
@@ -1013,6 +990,7 @@ async function createMobileNetExtractor(
       });
     },
     dispose() {
+      for (const bank of banks) bank.dispose();
       for (const tensor of disposableTensors) {
         try {
           tensor.dispose();
@@ -1047,9 +1025,9 @@ export async function createFeatureExtractor(tf, targetRgb, options = {}) {
   const macroWeight = options.macroWeight ?? DEFAULT_MACRO_STRUCTURE_WEIGHT;
   return {
     ...extractor,
-    loss(predRgb) {
+    loss(predRgb, options) {
       return tf.tidy(() =>
-        extractor.loss(predRgb).add(macro.loss(predRgb).mul(macroWeight)),
+        extractor.loss(predRgb, options).add(macro.loss(predRgb).mul(macroWeight)),
       );
     },
     dispose() {

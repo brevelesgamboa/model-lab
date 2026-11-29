@@ -31,6 +31,10 @@ function syntheticPatch(size = 16) {
   return { width: size, height: size, pixels };
 }
 
+const evaluateCheckpoint = async () => ({ samples: [48, 96].map((age) => ({
+  age, loss: 1, contrast: 0.2, coarseContrast: 0.1,
+})) });
+
 test("quantizeWeightsToBytes maintains bit-for-bit decode parity with reference validation", () => {
   for (const scale of NCA_WEIGHT_SCALES) {
     const samples = Float32Array.from({ length: 256 }, (_, byte) => ((byte - 127) * scale) / 255);
@@ -269,7 +273,7 @@ test("runNcaTrainingSession supports pause, resume, early stop preservation, and
     previewInterval: 2,
     tf,
     createTrainerImpl: (t, p, o) =>
-      createNcaTrainer(t, p, { ...o, poolSize: 4, minUnroll: 1, maxUnroll: 2 }),
+      createNcaTrainer(t, p, { ...o, evaluateCheckpoint, poolSize: 4, minUnroll: 1, maxUnroll: 2 }),
     renderPreview: async (checkpoint, info) => ({
       canvas: { width: 128, height: 128, checkpointId: checkpoint.id, info },
       variance: { variance: 0.05, std: 0.22, collapsed: false },
@@ -303,7 +307,7 @@ test("runNcaTrainingSession supports pause, resume, early stop preservation, and
     previewInterval: 5,
     tf,
     createTrainerImpl: (t, p, o) =>
-      createNcaTrainer(t, p, { ...o, poolSize: 4, minUnroll: 1, maxUnroll: 2 }),
+      createNcaTrainer(t, p, { ...o, evaluateCheckpoint, poolSize: 4, minUnroll: 1, maxUnroll: 2 }),
     setSession: (session) => {
       stopSession = session;
     },
@@ -362,7 +366,7 @@ test("continuing a session preserves float weights, sample pool, identity, and c
   const baseline = tf.memory().numTensors;
   const patch = syntheticPatch(16);
   const smallTrainer = (t, p, options) => createNcaTrainer(t, p, {
-    ...options, poolSize: 2, minUnroll: 1, maxUnroll: 1,
+    ...options, evaluateCheckpoint, poolSize: 2, minUnroll: 1, maxUnroll: 1,
   });
   const first = await runNcaTrainingSession({
     patch, gridSize: 16, engine: "fast-random-gram", maxIterations: 1,

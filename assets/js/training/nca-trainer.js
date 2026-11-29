@@ -13,6 +13,11 @@ import {
   periodicPad2d,
   sort1dDifferentiable,
 } from "./nca-feature-extractors.js";
+import {
+  createValidatedCheckpointSelector,
+  evaluateQuantizedCheckpoint,
+  rgbContrast,
+} from "./nca-checkpoint-validation.js";
 
 export const NCA_WEIGHT_SCALES = Object.freeze([4, 2]);
 export const DEFAULT_TRAINING_GRID_SIZE = 48;
@@ -72,6 +77,37 @@ export function normalizeParameterGradients(tf, gradients) {
       gradient.div(gradient.square().sum().sqrt().add(1e-8)),
     ]),
   );
+}
+
+/** Exact old uint8 forward math; gradient descent may bring saturated values inward. */
+export function quantizeTensor(tf, input, range, center = 127) {
+  return tf.customGrad((value, save) => {
+    save([value]);
+    return {
+      value: value.div(range).mul(255).add(center).clipByValue(0, 255)
+        .add(0.5).floor().sub(center).div(255).mul(range),
+      gradFunc: (dy, [original]) => {
+        const below = original.less(-center * range / 255);
+        const above = original.greater((255 - center) * range / 255);
+        const allowed = below.logicalOr(above).logicalNot()
+          .logicalOr(below.logicalAnd(dy.less(0)))
+          .logicalOr(above.logicalAnd(dy.greater(0)));
+        return dy.mul(allowed.toFloat());
+      },
+    };
+  })(input);
+}
+
+/** Clip each trajectory's adjoint independently; never enlarge a small gradient. */
+export function boundPerSampleGradients(tf, state, maxNorm = 1) {
+  return tf.customGrad((input) => ({
+    value: input.clone(),
+    gradFunc: (dy) => {
+      const axes = Array.from({ length: dy.rank - 1 }, (_, i) => i + 1);
+      const norm = dy.square().sum(axes, true).add(1e-12).sqrt();
+      return dy.mul(tf.minimum(tf.scalar(1), tf.scalar(maxNorm).div(norm)));
+    },
+  }))(state);
 }
 
 export function resolveTvWeight(value, engine) {
@@ -386,6 +422,10 @@ export async function createNcaTrainer(
     loadLayersModel = null,
     onStatus = null,
     onProgress = null,
+    bpttMaxNorm = 1,
+    emaWarmup = 30,
+    emaDecay = 0.98,
+    evaluateCheckpoint = null,
   } = {},
 ) {
   if (!Number.isInteger(size) || size < 16 || size > 128 || size % 8 !== 0) {
@@ -429,15 +469,8 @@ export async function createNcaTrainer(
     resumeState?.baseCheckpointId || baseCheckpoint?.id || null;
   let stepBudget = totalSteps;
 
-  const quantize = tf.customGrad((input) => ({
-    value: input.add(0.5).floor(),
-    gradFunc: (gradient) => gradient,
-  }));
   const quant = (input, range, center = 127) =>
-    quantize(input.div(range).mul(255).add(center).clipByValue(0, 255))
-      .sub(center)
-      .div(255)
-      .mul(range);
+    quantizeTensor(tf, input, range, center);
 
   const filterBytes = [];
   for (let pixel = 0; pixel < 9; pixel += 1) {
@@ -522,6 +555,23 @@ export async function createNcaTrainer(
   let contextLost = false;
   let stableTensorCount = null;
   let highDeltaStreak = 0;
+  const emaWeights = tf.tidy(() => variables.map((variable, index) =>
+    tf.variable(resumeState?.emaWeights?.[index]
+      ? tf.tensor2d(resumeState.emaWeights[index], variable.shape)
+      : variable.clone(), false),
+  ));
+  let emaReady = Boolean(resumeState?.emaReady);
+  let validatedIteration = -1;
+  const contrast = tf.tidy(() => [
+    rgbContrast(tf, targetRgb).dataSync()[0],
+    rgbContrast(tf, tf.avgPool(targetRgb, 4, 4, "valid")).dataSync()[0],
+  ]);
+  const selector = createValidatedCheckpointSelector({
+    minContrast: Math.min(0.015, contrast[0] * 0.2),
+    minCoarseContrast: Math.min(0.01, contrast[1] * 0.15),
+    initial: resumeState?.bestValidated || null,
+    evaluate: evaluateCheckpoint || ((checkpoint) => evaluateQuantizedCheckpoint(tf, checkpoint, { extractor })),
+  });
 
   if (iteration > 0) {
     // Advance PRNG cleanly so continuation samples varied pool entries/damages.
@@ -546,13 +596,22 @@ export async function createNcaTrainer(
     );
   };
 
-  const dense = (input, weights, scale, hidden) => {
-    const rows = weights.shape[0] - 1;
-    const columns = weights.shape[1];
-    const values = quant(weights, scale).div(scale);
+  const prepareWeights = (weights = variables) => weights.map((weight, index) => {
+    const scale = weightScales[index];
+    const values = quant(weight, scale).div(scale);
+    const [length, columns] = weight.shape;
+    const rows = length - 1;
+    return {
+      scale, rows, columns,
+      kernel: values.slice([0, 0], [rows, columns]),
+      bias: values.slice([rows, 0], [1, columns]),
+    };
+  });
+
+  const dense = (input, { rows, columns, kernel, bias, scale }, hidden) => {
     const output = tf
-      .matMul(input.reshape([-1, rows]), values.slice([0, 0], [rows, columns]))
-      .add(values.slice([rows, 0], [1, columns]))
+      .matMul(input.reshape([-1, rows]), kernel)
+      .add(bias)
       .mul(scale);
     return quant(output, hidden ? 2 : 4, hidden ? 0 : 127).reshape([
       ...input.shape.slice(0, 3),
@@ -560,9 +619,9 @@ export async function createNcaTrainer(
     ]);
   };
 
-  const step = (state, mask) => {
-    const hidden = dense(perceive(state), variables[0], weightScales[0], true);
-    const delta = dense(hidden, variables[1], weightScales[1], false);
+  const step = (state, mask, prepared = prepareWeights()) => {
+    const hidden = dense(perceive(state), prepared[0], true);
+    const delta = dense(hidden, prepared[1], false);
     return quant(state.add(delta.mul(mask)), 4);
   };
 
@@ -638,6 +697,7 @@ export async function createNcaTrainer(
   return {
     variables,
     step,
+    prepareWeights,
     quant,
     lossFor,
     extractor,
@@ -646,6 +706,7 @@ export async function createNcaTrainer(
     backend: tf.getBackend?.() || "tfjs",
     isContextLost: () => contextLost || isWebGlContextLost(tf),
     getIteration: () => iteration,
+    getTensorCount: () => tf.memory().numTensors,
     setStepBudget(value) {
       if (disposed) throw new Error("Trainer has been disposed.");
       stepBudget = Math.max(iteration + 1, value);
@@ -680,9 +741,11 @@ export async function createNcaTrainer(
             ? damage(pool[second])
             : pool[second];
         const { value, grads } = tf.variableGrads(() => {
+          // Stay inside the tape so every use contributes to the same live weights.
+          const prepared = prepareWeights();
           let state = tf.concat([initial, other], 0);
           for (let index = 0; index < unroll; index += 1) {
-            state = step(state, makeMask());
+            state = boundPerSampleGradients(tf, step(state, makeMask(), prepared), bpttMaxNorm);
           }
           finalState = tf.keep(state);
           return lossFor(state);
@@ -696,6 +759,14 @@ export async function createNcaTrainer(
               (128 * weightScales[index]) / 255,
             ),
           );
+        }
+        if (iteration + 1 >= emaWarmup) {
+          for (let index = 0; index < variables.length; index++) {
+            emaWeights[index].assign(emaReady
+              ? emaWeights[index].mul(emaDecay).add(variables[index].mul(1 - emaDecay))
+              : variables[index]);
+          }
+          emaReady = true;
         }
         return value;
       });
@@ -787,12 +858,15 @@ export async function createNcaTrainer(
         baseCheckpointId,
         weights,
         pool: exportedPool,
+        emaWeights: await Promise.all(emaWeights.map(async (weight) => new Float32Array(await weight.data()))),
+        emaReady,
+        bestValidated: selector.getBest(),
       };
     },
-    async checkpoint() {
+    async checkpoint(weights = variables) {
       const layers = [];
       // Snapshot both dense layers together before asynchronous GPU readback.
-      const snapshots = variables.map((variable) => variable.clone());
+      const snapshots = weights.map((variable) => variable.clone());
       try {
         for (let index = 0; index < snapshots.length; index += 1) {
           const values = await snapshots[index].data();
@@ -851,17 +925,35 @@ export async function createNcaTrainer(
         },
       };
     },
+    async validatedCheckpoint() {
+      if (validatedIteration !== iteration) {
+        await selector.consider(await this.checkpoint(), { kind: "live", iteration });
+        if (emaReady)
+          await selector.consider(await this.checkpoint(emaWeights), { kind: "ema", iteration });
+        validatedIteration = iteration;
+      }
+      const best = selector.getBest();
+      return {
+        ...best,
+        checkpoint: {
+          ...best.checkpoint,
+          source: { ...best.checkpoint.source, validation: best.validation },
+        },
+        training: { ...best.training, iteration, loss: lastLoss },
+      };
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
       glCanvas?.removeEventListener?.("webglcontextlost", onContextLost);
-      for (const tensor of [...variables, ...pool, filters, targetRgb]) {
+      for (const tensor of [...variables, ...emaWeights, ...pool, filters, targetRgb]) {
         try {
           tensor.dispose();
         } catch {
           // Ignore disposal failures if GPU context was lost.
         }
       }
+      selector.dispose();
       try {
         extractor?.dispose?.();
       } catch {
@@ -1070,12 +1162,17 @@ export async function runNcaTrainingSession({
         step === startStep + 1 ||
         step % previewInterval === 0 ||
         i + 1 >= stepsToRun;
-      if (shouldSnapshot && typeof renderPreview === "function") {
-        latestExport = await trainer.checkpoint();
-        previewResult = await renderPreview(latestExport.checkpoint, {
-          step,
-          final: false,
-        });
+      if (shouldSnapshot) {
+        onStatus?.("Validating quantized fresh-start checkpoints…");
+        latestExport = await trainer.validatedCheckpoint();
+        const selected = latestExport.validation;
+        onStatus?.(`Preview: validated best ${selected.kind === "ema" ? "EMA" : "live"} checkpoint from step ${selected.iteration}.`);
+        if (typeof renderPreview === "function") {
+          previewResult = await renderPreview(latestExport.checkpoint, {
+            step,
+            final: false,
+          });
+        }
       }
 
       onProgress?.({
@@ -1100,7 +1197,7 @@ export async function runNcaTrainingSession({
       step > 0 &&
       (!latestExport || latestExport.training.iteration !== step)
     ) {
-      latestExport = await trainer.checkpoint();
+      latestExport = await trainer.validatedCheckpoint();
     }
 
     let finalPreview = null;
@@ -1117,6 +1214,7 @@ export async function runNcaTrainingSession({
     completed = true;
     return {
       checkpoint: latestExport?.checkpoint || null,
+      validation: latestExport?.validation || null,
       resumeState: nextResumeState,
       trainingState: retainTrainer && step > 0 ? liveState : null,
       step,

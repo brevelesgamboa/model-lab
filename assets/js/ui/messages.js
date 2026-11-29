@@ -7,6 +7,8 @@ const TECHNICAL_WORDS = new Map([
   ["CPU", "CPU"],
   ["NCA", "NCA"],
   ["PCA", "PCA"],
+  ["EMA", "EMA"],
+  ["OT", "OT"],
   ["RGB", "RGB"],
   ["FFT", "FFT"],
   ["LFO", "LFO"],

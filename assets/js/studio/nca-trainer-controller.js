@@ -302,8 +302,10 @@ export function createNcaTrainerController({
   }
 
   function clearContinuation() {
+    const countTensors = lastTrainingRun?.trainingState?.trainer?.getTensorCount;
     lastTrainingRun?.trainingState?.dispose();
     lastTrainingRun = null;
+    updateTelemetry({ tensors: countTensors?.() ?? globalThis.tf?.memory?.().numTensors ?? 0 });
     updateCheckpointActionButtons();
   }
 
@@ -1134,7 +1136,7 @@ export function createNcaTrainerController({
           engine: engineId,
           gridSize,
           step: result.step,
-          loss: result.loss,
+          loss: result.validation?.loss ?? result.loss,
         });
         activeCheckpointId = saved.id;
         await refreshCheckpoints();
@@ -1160,9 +1162,12 @@ export function createNcaTrainerController({
           elapsedSeconds: result.elapsedSeconds ?? 0,
           tensors: globalThis.tf?.memory?.().numTensors ?? 0,
         });
+        const selection = result.validation
+          ? ` Using validated best ${result.validation.kind === "ema" ? "EMA" : "live"} checkpoint from step ${result.validation.iteration}.`
+          : "";
         if (result.collapsed) {
           setTrainerStatus(
-            `${saved.name} saved (${result.step} steps), but the 128×128 preview has low spatial variance (possible collapse). Try Pyramid Patch OT or train more steps.`,
+            `${saved.name} saved (${result.step} steps), but the 128×128 preview has low spatial variance (possible collapse). Try Pyramid Patch OT or train more steps.${selection}`,
           );
           terminal(
             "Trainer variance",
@@ -1172,18 +1177,19 @@ export function createNcaTrainerController({
           setStatus("Checkpoint saved (low variance)");
         } else if (result.stopped) {
           setTrainerStatus(
-            `${saved.name} stopped at step ${result.step} and saved locally. Click Open in Lab to inspect it in Neural Growth.`,
+            `${saved.name} stopped at step ${result.step} and saved locally. Click Open in Lab to inspect it in Neural Growth.${selection}`,
           );
           terminal("Trainer", `${saved.name} saved at step ${result.step}`);
           setStatus("Training stopped & checkpoint saved");
         } else {
           setTrainerStatus(
-            `${saved.name} trained (${result.step} steps) and saved locally. Click Open in Lab to run it in Neural Growth.`,
+            `${saved.name} trained (${result.step} steps) and saved locally. Click Open in Lab to run it in Neural Growth.${selection}`,
           );
           terminal("Trainer", `${saved.name} completed (${result.step} steps)`);
           setStatus("Texture NCA checkpoint ready");
         }
       } else {
+        clearContinuation();
         if (elements.trainerProgress) elements.trainerProgress.value = 0;
         updateTelemetry({
           status: "Stopped",
@@ -1220,6 +1226,7 @@ export function createNcaTrainerController({
       return false;
     } finally {
       if (disposed) continuation?.trainingState?.dispose();
+      updateTelemetry({ tensors: lastTrainingRun?.trainingState?.trainer?.getTensorCount?.() ?? globalThis.tf?.memory?.().numTensors ?? 0 });
       activeTrainingSession = null;
       setTrainingUiBusy(false);
     }
