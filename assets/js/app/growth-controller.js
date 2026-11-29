@@ -7,6 +7,11 @@ import { renderModelTechnicalInfo } from "./controls-controller.js";
 import { PATTERNS } from "../models/neural-growth/patterns.js";
 import { createGrowthVitalityHud } from "../ui/growth-vitality-hud.js";
 import { drawPhotoCover } from "../models/neural-growth/photo-guide.js";
+import {
+  licenseGroup,
+  resolveFullResImageUrl,
+  searchCommons,
+} from "../core/commons-search.js";
 
 const FAVORITES_KEY = "latent-field:growth-favorites";
 const RECENTS_KEY = "latent-field:growth-recents";
@@ -69,6 +74,40 @@ function saveStorageJson(key, data) {
   } catch (_) {}
 }
 
+function loadRemoteGuideImage(url, signal) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.referrerPolicy = "no-referrer";
+    const detach = () => {
+      image.onload = image.onerror = null;
+      signal.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      detach();
+      image.src = "";
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    image.onload = () => {
+      detach();
+      if (!image.naturalWidth || !image.naturalHeight) {
+        image.src = "";
+        reject(new Error("The remote image has empty dimensions."));
+        return;
+      }
+      resolve(image);
+    };
+    image.onerror = () => {
+      detach();
+      image.src = "";
+      reject(new Error("Could not load this Commons image with CORS."));
+    };
+    image.src = url;
+  });
+}
+
 export function createGrowthController({
   elements,
   getModel,
@@ -86,6 +125,10 @@ export function createGrowthController({
   let photoLoading = false;
   let photoRevision = 0;
   let lastPhoto = null;
+  let photoRequest = null;
+  let commonsSearchRequest = null;
+  let commonsResults = [];
+  let disposed = false;
   const listeners = [];
   const activeModel = () =>
     getView() === "lab" && getModel()?.id === "neural-growth"
@@ -438,16 +481,20 @@ export function createGrowthController({
   }
 
   function update() {
+    if (disposed) return;
     vitalityHud.update();
     const model = activeModel();
     elements.growthTools.hidden = !model;
     if (elements.growthPhotoTools) elements.growthPhotoTools.hidden = !model;
     if (elements.growthPhotoUpload)
-      elements.growthPhotoUpload.disabled = busy || photoLoading || !model?.ready;
+      elements.growthPhotoUpload.disabled = busy || !model?.ready;
     const photo = model?.guidePhoto;
     if (elements.growthPhotoLoaded) elements.growthPhotoLoaded.hidden = !photo;
     if (elements.growthPhotoReseed) elements.growthPhotoReseed.disabled = busy || photoLoading || !photo || !model?.ready;
-    if (elements.growthPhotoClear) elements.growthPhotoClear.disabled = busy || photoLoading || !photo;
+    if (elements.growthPhotoClear) elements.growthPhotoClear.disabled = busy || !photo;
+    for (const button of elements.photoGuideCommonsResults?.querySelectorAll("button") || []) {
+      button.disabled = busy || !model?.ready;
+    }
     if (photo !== lastPhoto) {
       lastPhoto = photo;
       if (photo && elements.growthPhotoThumbnail) drawPhotoCover(elements.growthPhotoThumbnail, photo);
@@ -578,7 +625,7 @@ export function createGrowthController({
     }
   }
 
-  async function act(operation, { pause = false } = {}) {
+  async function act(operation, { pause = false, onError = setStatus } = {}) {
     const model = activeModel();
     if (!model || busy) return;
     busy = true;
@@ -586,11 +633,11 @@ export function createGrowthController({
     update();
     try {
       await withExclusiveCompute(async () => {
-        if (activeModel() === model) await operation(model);
+        if (!disposed && activeModel() === model) await operation(model);
       });
       if (activeModel() === model) await render({ forceAnalysis: true });
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
+      onError(error instanceof Error ? error.message : String(error));
     } finally {
       busy = false;
       update();
@@ -752,10 +799,24 @@ export function createGrowthController({
     if (elements.growthPhotoStatus) elements.growthPhotoStatus.textContent = message;
   }
 
+  async function applyGuidePhoto(image, revision, { preserveAnchor = false } = {}) {
+    await act((model) => {
+      // The compute queue may have been occupied when this image finished loading.
+      if (revision !== photoRevision) return;
+      const anchor = model.parameters.photoAnchor;
+      model.setGuidePhoto(image);
+      if (preserveAnchor && anchor > 0) model.onParameterChange("photoAnchor", anchor);
+      onParameterChange?.("photoAnchor", model.parameters.photoAnchor);
+      photoStatus("Photo Guide active. Adjust Anchor and Contour Flow, or press CLOCK to grow.");
+    }, { onError: photoStatus });
+  }
+
   async function loadGuidePhoto(file) {
     const model = activeModel();
-    if (!file || !model?.ready || busy || photoLoading) return;
+    if (!file || !model?.ready || busy || disposed) return;
     const revision = ++photoRevision;
+    photoRequest?.abort();
+    photoRequest = null;
     photoLoading = true;
     update();
     let decoded = null;
@@ -773,33 +834,170 @@ export function createGrowthController({
         decoded.src = objectUrl;
         await decoded.decode();
       }
-      if (revision !== photoRevision || activeModel() !== model) return;
-      await act((current) => {
-        current.setGuidePhoto(decoded);
-        onParameterChange?.("photoAnchor", current.parameters.photoAnchor);
-        photoStatus("Photo Guide active. Adjust Anchor and Contour Flow, or press CLOCK to grow.");
-      });
+      if (revision !== photoRevision || activeModel() !== model || disposed) return;
+      await applyGuidePhoto(decoded, revision);
     } catch (error) {
-      photoStatus(error instanceof Error ? error.message : String(error));
+      if (revision === photoRevision && !disposed)
+        photoStatus(error instanceof Error ? error.message : String(error));
     } finally {
       decoded?.close?.();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
-      photoLoading = false;
-      if (elements.growthPhotoUpload) elements.growthPhotoUpload.value = "";
-      update();
+      if (revision === photoRevision && !disposed) {
+        photoLoading = false;
+        if (elements.growthPhotoUpload) elements.growthPhotoUpload.value = "";
+        update();
+      }
     }
   }
+
+  async function useCommonsPhoto(result) {
+    const model = activeModel();
+    if (!model?.ready || busy || disposed) return;
+    const revision = ++photoRevision;
+    photoRequest?.abort();
+    const request = new AbortController();
+    photoRequest = request;
+    photoLoading = true;
+    photoStatus(`Loading ${result.title} from Wikimedia Commons…`);
+    update();
+    let image = null;
+    let resolvedUrl = null;
+    try {
+      try {
+        resolvedUrl = await resolveFullResImageUrl(result, { signal: request.signal });
+        image = await loadRemoteGuideImage(resolvedUrl, request.signal);
+      } catch (error) {
+        if (request.signal.aborted || error?.name === "AbortError") throw error;
+        if (!result.thumbnailUrl || result.thumbnailUrl === resolvedUrl) throw error;
+        image = await loadRemoteGuideImage(result.thumbnailUrl, request.signal);
+      }
+      if (request.signal.aborted || revision !== photoRevision || activeModel() !== model || disposed) return;
+      await applyGuidePhoto(image, revision, { preserveAnchor: true });
+    } catch (error) {
+      if (revision === photoRevision && !disposed && !request.signal.aborted)
+        photoStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (image) image.src = "";
+      if (revision === photoRevision && !disposed) {
+        photoRequest = null;
+        photoLoading = false;
+        update();
+      }
+    }
+  }
+
+  function commonsStatus(message) {
+    if (elements.photoGuideCommonsStatus) elements.photoGuideCommonsStatus.textContent = message;
+  }
+
+  function renderCommonsResults() {
+    const container = elements.photoGuideCommonsResults;
+    if (!container) return;
+    container.replaceChildren();
+    const filter = elements.photoGuideCommonsLicense?.value || "reusable";
+    const results = commonsResults.filter((result) => {
+      const group = licenseGroup(result.license);
+      return filter === "all" || (filter === "reusable" ? group !== "other" : group === filter);
+    });
+    for (const result of results) {
+      const card = document.createElement("article");
+      card.className = "photo-guide-commons-card";
+      const thumbnail = new Image();
+      thumbnail.crossOrigin = "anonymous";
+      thumbnail.referrerPolicy = "no-referrer";
+      thumbnail.alt = result.title;
+      thumbnail.loading = "lazy";
+      thumbnail.src = result.thumbnailUrl;
+      const body = document.createElement("div");
+      body.className = "photo-guide-commons-card__body";
+      const title = document.createElement("span");
+      title.className = "photo-guide-commons-card__title";
+      title.textContent = title.title = result.title;
+      const license = document.createElement("span");
+      license.className = "photo-guide-commons-card__license";
+      license.textContent = result.license;
+      const actions = document.createElement("div");
+      actions.className = "photo-guide-commons-card__actions";
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "mini-button";
+      use.textContent = "Use";
+      use.addEventListener("click", () => void useCommonsPhoto(result));
+      const source = document.createElement("a");
+      source.textContent = "Source";
+      source.href = result.descriptionUrl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(result.pageTitle)}`;
+      source.target = "_blank";
+      source.rel = "noopener noreferrer";
+      actions.append(use, source);
+      body.append(title, license, actions);
+      card.append(thumbnail, body);
+      container.append(card);
+    }
+    commonsStatus(results.length ? `${results.length} results · check each source and license.` : "No matching results. Try another query or license filter.");
+    update();
+  }
+
+  async function searchGuideCommons() {
+    commonsSearchRequest?.abort();
+    commonsSearchRequest = null;
+    const query = elements.photoGuideCommonsInput?.value.trim();
+    if (!query || disposed) {
+      commonsStatus("Enter search terms.");
+      elements.photoGuideCommonsForm?.removeAttribute("aria-busy");
+      return;
+    }
+    const request = new AbortController();
+    commonsSearchRequest = request;
+    elements.photoGuideCommonsForm?.setAttribute("aria-busy", "true");
+    commonsStatus("Searching Wikimedia Commons…");
+    try {
+      const results = await searchCommons(query, { limit: 12, signal: request.signal });
+      if (request !== commonsSearchRequest || disposed) return;
+      commonsResults = results;
+      renderCommonsResults();
+    } catch (error) {
+      if (request !== commonsSearchRequest || disposed || request.signal.aborted) return;
+      commonsResults = [];
+      elements.photoGuideCommonsResults?.replaceChildren();
+      commonsStatus(`Search failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      if (request === commonsSearchRequest && !disposed) {
+        commonsSearchRequest = null;
+        elements.photoGuideCommonsForm?.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  listen(elements.photoGuideCommonsForm, "submit", (event) => {
+    event.preventDefault();
+    void searchGuideCommons();
+  });
+  listen(elements.photoGuideCommonsQueries, "click", (event) => {
+    const query = event.target.closest("button[data-photo-guide-query]")?.dataset.photoGuideQuery;
+    if (!query) return;
+    elements.photoGuideCommonsInput.value = query;
+    void searchGuideCommons();
+  });
+  listen(elements.photoGuideCommonsLicense, "change", () => {
+    if (!commonsSearchRequest) renderCommonsResults();
+  });
 
   listen(elements.growthPhotoUpload, "change", () => loadGuidePhoto(elements.growthPhotoUpload.files?.[0]));
   listen(elements.growthPhotoReseed, "click", () => act((model) => {
     model.seedGuidePhoto();
     photoStatus("Photo re-seeded. The guide and contour flow are active.");
   }));
-  listen(elements.growthPhotoClear, "click", () => act((model) => {
-    model.clearGuidePhoto();
-    onParameterChange?.("photoAnchor", 0);
-    photoStatus("Photo cleared. Growth continues freely.");
-  }));
+  listen(elements.growthPhotoClear, "click", () => {
+    photoRevision++;
+    photoRequest?.abort();
+    photoRequest = null;
+    photoLoading = false;
+    void act((model) => {
+      model.clearGuidePhoto();
+      onParameterChange?.("photoAnchor", 0);
+      photoStatus("Photo cleared. Growth continues freely.");
+    });
+  });
   for (const type of ["dragenter", "dragover"]) listen(elements.growthPhotoDrop, type, (event) => {
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
@@ -1084,6 +1282,13 @@ export function createGrowthController({
     schedulePausedRender,
     onAudioFrame,
     openGallery,
-    dispose: () => { photoRevision++; vitalityHud.dispose(); listeners.forEach((remove) => remove()); },
+    dispose: () => {
+      disposed = true;
+      photoRevision++;
+      photoRequest?.abort();
+      commonsSearchRequest?.abort();
+      vitalityHud.dispose();
+      listeners.forEach((remove) => remove());
+    },
   };
 }

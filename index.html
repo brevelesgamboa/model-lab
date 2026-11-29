@@ -188,6 +188,34 @@
                     <button id="growth-photo-clear" class="mini-button" type="button" disabled>Clear Photo</button>
                   </div>
                   <p id="growth-photo-status" class="field__help" role="status">Load a photo to guide living texture growth.</p>
+                  <details class="photo-guide-commons">
+                    <summary>Browse Wikimedia Commons</summary>
+                    <form id="photo-guide-commons-form" class="photo-guide-commons-form">
+                      <label class="field photo-guide-commons-query">
+                        <span>Search terms</span>
+                        <input id="photo-guide-commons-input" type="search" value="stained glass" placeholder="Search Wikimedia Commons" autocomplete="off" />
+                      </label>
+                      <button id="photo-guide-commons-search" class="mini-button" type="submit">Search</button>
+                      <label class="field photo-guide-commons-license">
+                        <span>License filter</span>
+                        <select id="photo-guide-commons-license">
+                          <option value="reusable">Reusable results</option>
+                          <option value="public-domain">Public domain / CC0</option>
+                          <option value="cc-by">CC BY</option>
+                          <option value="cc-by-sa">CC BY-SA</option>
+                          <option value="all">Show all metadata</option>
+                        </select>
+                      </label>
+                    </form>
+                    <div id="photo-guide-commons-queries" class="photo-guide-commons-queries" aria-label="Quick Commons searches">
+                      <button class="mini-button" type="button" data-photo-guide-query="stained glass">stained glass</button>
+                      <button class="mini-button" type="button" data-photo-guide-query="portrait">portrait</button>
+                      <button class="mini-button" type="button" data-photo-guide-query="botanical">botanical</button>
+                      <button class="mini-button" type="button" data-photo-guide-query="fractal">fractal</button>
+                    </div>
+                    <p id="photo-guide-commons-status" class="field__help" role="status">Search online, then check the source and license.</p>
+                    <div id="photo-guide-commons-results" class="photo-guide-commons-results" aria-label="Photo Guide Commons results"></div>
+                  </details>
                 </div>
 
                 <div id="fractal-tools" class="fractal-tools" hidden>

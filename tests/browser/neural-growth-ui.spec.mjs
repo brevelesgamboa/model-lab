@@ -3429,16 +3429,16 @@ for (const pattern of ["mixed4c-439", "membrane-field"]) {
   });
 }
 
-async function photoGuideFile(page) {
-  const dataUrl = await page.evaluate(() => {
+async function photoGuideFile(page, width = 240, height = 120) {
+  const dataUrl = await page.evaluate(([width, height]) => {
     const canvas = document.createElement("canvas");
-    canvas.width = 240; canvas.height = 120;
+    canvas.width = width; canvas.height = height;
     const ctx = canvas.getContext("2d");
-    for (const [color, x, y] of [["#ff0000", 0, 0], ["#00ff00", 120, 0], ["#0000ff", 0, 60], ["#ffffff", 120, 60]]) {
-      ctx.fillStyle = color; ctx.fillRect(x, y, 120, 60);
+    for (const [color, x, y] of [["#ff0000", 0, 0], ["#00ff00", 1, 0], ["#0000ff", 0, 1], ["#ffffff", 1, 1]]) {
+      ctx.fillStyle = color; ctx.fillRect(x * width / 2, y * height / 2, width / 2, height / 2);
     }
     return canvas.toDataURL("image/png");
-  });
+  }, [width, height]);
   return { name: "photo-guide.png", mimeType: "image/png", buffer: Buffer.from(dataUrl.split(",")[1], "base64") };
 }
 
@@ -3453,6 +3453,113 @@ async function photoSeedSamples(page) {
 }
 
 const PHOTO_SEED_QUADRANTS = [[191, 63, 63], [63, 191, 63], [63, 63, 191], [191, 191, 191]];
+
+test("Photo Guide searches Wikimedia Commons, cancels stale selections, and loads CORS-safe guides", async ({ page }) => {
+  await observeVitalityModel(page);
+  await selectGrowth(page);
+  await page.getByLabel("SIMULATION GRID", { exact: true }).selectOption("128");
+  const full = await photoGuideFile(page);
+  const thumb = await photoGuideFile(page, 120, 60);
+  const queries = [];
+  let renditionRequested = false;
+  let slowRoute = null;
+  let slowCancelled = false;
+  page.on("requestfailed", (request) => {
+    if (request.url() === "https://example.test/guide-slow.png") slowCancelled = true;
+  });
+  await page.route("https://commons.wikimedia.org/w/api.php?*", (route) => {
+    const parameters = new URL(route.request().url()).searchParams;
+    if (parameters.has("titles")) {
+      expect(parameters.get("titles")).toBe("File:Guide_scan.tif");
+      expect(parameters.get("iiurlwidth")).toBe("1920");
+      renditionRequested = true;
+      return route.fulfill({ json: { query: { pages: [{ imageinfo: [{ thumburl: "https://example.test/guide-no-cors.png" }] }] } } });
+    }
+    queries.push(parameters.get("gsrsearch"));
+    return route.fulfill({
+      json: {
+        query: {
+          pages: [
+            ["Slow_photo.png", "guide-slow.png", "CC0", "image/png", 240],
+            ["Direct_photo.png", "guide-full.png", "CC BY 4.0", "image/png", 240],
+            ["Guide_scan.tif", "guide-original.tif", "CC0", "image/tiff", 6000],
+            ["Unknown_license.png", "guide-unknown.png", "UNKNOWN", "image/png", 240],
+          ].map(([title, file, license, mime, width], index) => ({
+            pageid: index + 1,
+            title: `File:${title}`,
+            imageinfo: [{
+              mime,
+              url: `https://example.test/${file}`,
+              thumburl: "https://example.test/guide-thumb.png",
+              descriptionurl: `https://example.test/source-${index}`,
+              width, height: width / 2, size: 10000,
+              extmetadata: { LicenseShortName: { value: license } },
+            }],
+          })),
+        },
+      },
+    });
+  });
+  await page.route("https://example.test/guide-*.png", (route) => {
+    const url = route.request().url();
+    if (url.endsWith("guide-slow.png")) {
+      slowRoute = route;
+      return;
+    }
+    return route.fulfill({
+      contentType: "image/png",
+      // Playwright supplies permissive CORS headers when none are specified.
+      headers: { "access-control-allow-origin": url.endsWith("guide-no-cors.png") ? "https://different-origin.test" : "*" },
+      body: url.endsWith("guide-thumb.png") ? thumb.buffer : full.buffer,
+    });
+  });
+
+  const browser = page.locator(".photo-guide-commons");
+  await expect(browser).not.toHaveAttribute("open", "");
+  await browser.locator("summary").click();
+  await expect(page.locator("#photo-guide-commons-license")).toHaveValue("reusable");
+  await page.locator("#photo-guide-commons-input").fill("botanical");
+  await page.locator("#photo-guide-commons-search").click();
+  const cards = page.locator(".photo-guide-commons-card");
+  await expect(cards).toHaveCount(3);
+  await page.locator("#photo-guide-commons-queries").getByRole("button", { name: "fractal", exact: true }).click();
+  await expect(page.locator("#photo-guide-commons-input")).toHaveValue("fractal");
+  await expect(page.locator("#photo-guide-commons-form")).not.toHaveAttribute("aria-busy", "true");
+  expect(queries).toEqual(["botanical", "fractal"]);
+  await page.locator("#photo-guide-commons-license").selectOption("all");
+  await expect(cards).toHaveCount(4);
+  await page.locator("#photo-guide-commons-license").selectOption("reusable");
+  await expect(cards).toHaveCount(3);
+  await expect(cards.first().getByRole("link", { name: "Source" })).toHaveAttribute("target", "_blank");
+  await expect(cards.first().getByRole("link", { name: "Source" })).toHaveAttribute("rel", "noopener noreferrer");
+  const columns = await cards.evaluateAll((items) => items.slice(0, 2).map((item) => item.getBoundingClientRect()));
+  expect(columns[0].y).toBe(columns[1].y);
+  expect(columns[1].x).toBeGreaterThan(columns[0].x);
+
+  await cards.nth(0).getByRole("button", { name: "Use", exact: true }).click();
+  await expect.poll(() => Boolean(slowRoute)).toBe(true);
+  await expect(page.locator("#growth-photo-status")).toContainText("Loading Slow_photo.png");
+  await cards.nth(1).getByRole("button", { name: "Use", exact: true }).click();
+  await expect.poll(() => slowCancelled).toBe(true);
+  await slowRoute.fulfill({ contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: thumb.buffer }).catch(() => {});
+  await expect(page.locator("#growth-photo-status")).toContainText("Photo Guide active");
+  await expect(page.locator("#growth-photo-meta")).toHaveText("240 × 120 px · this session");
+  await expect(page.locator("#growth-photo-thumbnail")).toBeVisible();
+  const anchor = page.getByLabel("PHOTO ANCHOR exact value", { exact: true });
+  await expect(anchor).toHaveValue("0.24");
+  expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  expect(await page.evaluate(() => Boolean(window.__growthRuntime.guideTexture))).toBe(true);
+
+  await anchor.fill("0.6");
+  await anchor.press("Tab");
+  await cards.nth(2).getByRole("button", { name: "Use", exact: true }).click();
+  await expect(page.locator("#growth-photo-meta")).toHaveText("120 × 60 px · this session");
+  expect(renditionRequested).toBe(true);
+  await expect(anchor).toHaveValue("0.6");
+  expect(await photoSeedSamples(page)).toEqual(PHOTO_SEED_QUADRANTS);
+  expect(await page.evaluate(() => window.__growthRuntime.gl.getError())).toBe(0);
+  expect(await page.evaluate(() => Object.values(localStorage).join("\n"))).not.toMatch(/example\.test|data:image/);
+});
 
 test("Photo Guide uploads, seeds correctly oriented RGB, anchors growth, and clears without losing brush grooming", async ({ page }) => {
   await observeVitalityModel(page);
