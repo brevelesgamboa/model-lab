@@ -1,21 +1,24 @@
 import { test, expect } from "@playwright/test";
 
-async function textureImageFile(page) {
-  const url = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 128;
-    const context = canvas.getContext("2d");
-    context.fillStyle = "#e87060";
-    context.fillRect(0, 0, 128, 128);
-    context.fillStyle = "#47a8d8";
-    context.fillRect(128, 0, 128, 128);
-    context.fillStyle = "#ffffff";
-    context.fillRect(32, 32, 32, 64);
-    context.fillStyle = "#111111";
-    context.fillRect(176, 32, 32, 64);
-    return canvas.toDataURL("image/png");
-  });
+async function textureImageFile(page, width = 256, height = 128) {
+  const url = await page.evaluate(
+    ([w, h]) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#e87060";
+      context.fillRect(0, 0, w / 2, h);
+      context.fillStyle = "#47a8d8";
+      context.fillRect(w / 2, 0, w / 2, h);
+      context.fillStyle = "#ffffff";
+      context.fillRect(w * 0.125, h * 0.25, w * 0.125, h * 0.5);
+      context.fillStyle = "#111111";
+      context.fillRect(w * 0.6875, h * 0.25, w * 0.125, h * 0.5);
+      return canvas.toDataURL("image/png");
+    },
+    [width, height],
+  );
   return {
     name: "texture-source.png",
     mimeType: "image/png",
@@ -137,7 +140,10 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
 
   await page
     .locator("#trainer-image-upload")
-    .setInputFiles(await textureImageFile(page));
+    .setInputFiles(await textureImageFile(page, 2400, 1200));
+  await expect(page.locator("#trainer-source-meta")).toHaveText(
+    "texture-source.png (2400 × 1200 px)",
+  );
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
     "64 × 64 px patch ready",
   );
@@ -148,6 +154,9 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
     .locator("#trainer-patch-preview")
     .evaluate((canvas) => canvas.toDataURL());
 
+  await page.locator("#trainer-crop-zoom").fill("2.5");
+  await expect(page.locator("#trainer-crop-zoom-output")).toHaveText("2.50×");
+
   const cropCanvas = page.locator("#trainer-crop-canvas");
   const bounds = await cropCanvas.boundingBox();
   await page.mouse.move(
@@ -155,14 +164,27 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
     bounds.y + bounds.height * 0.5,
   );
   await page.mouse.down();
+  // Pan aggressively down-right so crop moves to the top-left border (sx=0, sy=0).
   await page.mouse.move(
-    bounds.x + bounds.width * 0.2,
-    bounds.y + bounds.height * 0.5,
+    bounds.x + bounds.width * 1.5,
+    bounds.y + bounds.height * 1.5,
     { steps: 8 },
   );
   await page.mouse.up();
-  await page.locator("#trainer-crop-zoom").fill("2.5");
-  await expect(page.locator("#trainer-crop-zoom-output")).toHaveText("2.50×");
+
+  // Verify zero black border strip appears along top or bottom rows inside the crop viewport.
+  const edgeLuminance = await cropCanvas.evaluate((canvas) => {
+    const ctx = canvas.getContext("2d");
+    const top = ctx.getImageData(128, 3, 1, 1).data;
+    const bottom = ctx.getImageData(128, 252, 1, 1).data;
+    return {
+      topMax: Math.max(top[0], top[1], top[2]),
+      bottomMax: Math.max(bottom[0], bottom[1], bottom[2]),
+    };
+  });
+  expect(edgeLuminance.topMax).toBeGreaterThan(80);
+  expect(edgeLuminance.bottomMax).toBeGreaterThan(80);
+
   const afterPatch = await page
     .locator("#trainer-patch-preview")
     .evaluate((canvas) => canvas.toDataURL());
@@ -254,29 +276,56 @@ test("Texture Trainer imports, persists in IndexedDB, exports, opens in Lab, and
   await expect(page.locator("#trainer-open-lab")).toBeDisabled();
 });
 
-test("Wikimedia Commons search loads open-license texture into Texture Trainer cropper", async ({
+test("Wikimedia Commons search upgrades selected texture to full resolution and falls back safely", async ({
   page,
 }) => {
   await page.locator('[data-view="experiments"]').click();
   await page.locator("#dataset-library > summary").click();
   await expect(page.locator("#dataset-library")).toHaveAttribute("open", "");
   await expect(page.locator("#commons-search-input")).toBeVisible();
-  await page.route("https://commons.wikimedia.org/w/api.php?*", (route) =>
-    route.fulfill({
+
+  const thumbFile = await textureImageFile(page, 420, 210);
+  const fullFile = await textureImageFile(page, 1800, 900);
+  const renditionFile = await textureImageFile(page, 1920, 960);
+
+  await page.route("https://commons.wikimedia.org/w/api.php?*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("titles") === "File:Giant_scan.tif") {
+      return route.fulfill({
+        json: {
+          query: {
+            pages: [
+              {
+                pageid: 2,
+                title: "File:Giant_scan.tif",
+                imageinfo: [
+                  {
+                    thumburl: "https://example.test/rendition-1920.png",
+                    url: "https://example.test/giant.tif",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+    }
+    return route.fulfill({
       json: {
         query: {
           pages: [
             {
               pageid: 1,
-              title: "File:Test texture",
+              title: "File:Direct_texture.png",
               imageinfo: [
                 {
                   mime: "image/png",
-                  url: "https://example.test/texture.png",
-                  thumburl: "https://example.test/texture.png",
-                  descriptionurl: "https://example.test/source",
-                  width: 256,
-                  height: 128,
+                  url: "https://example.test/full-texture.png",
+                  thumburl: "https://example.test/thumb-420.png",
+                  descriptionurl: "https://example.test/source-1",
+                  width: 1800,
+                  height: 900,
+                  size: 650000,
                   extmetadata: {
                     LicenseShortName: { value: "CC0" },
                     Artist: { value: "Test author" },
@@ -284,26 +333,126 @@ test("Wikimedia Commons search loads open-license texture into Texture Trainer c
                 },
               ],
             },
+            {
+              pageid: 2,
+              title: "File:Giant_scan.tif",
+              imageinfo: [
+                {
+                  mime: "image/tiff",
+                  url: "https://example.test/giant.tif",
+                  thumburl: "https://example.test/thumb-tiff.png",
+                  descriptionurl: "https://example.test/source-2",
+                  width: 6000,
+                  height: 3000,
+                  size: 18 * 1024 * 1024,
+                  extmetadata: {
+                    LicenseShortName: { value: "CC0" },
+                    Artist: { value: "Archive author" },
+                  },
+                },
+              ],
+            },
+            {
+              pageid: 3,
+              title: "File:Broken_highres.png",
+              imageinfo: [
+                {
+                  mime: "image/png",
+                  url: "https://example.test/broken-full.png",
+                  thumburl: "https://example.test/broken-thumb.png",
+                  descriptionurl: "https://example.test/source-3",
+                  width: 1600,
+                  height: 800,
+                  size: 400000,
+                  extmetadata: {
+                    LicenseShortName: { value: "CC0" },
+                    Artist: { value: "Fallback author" },
+                  },
+                },
+              ],
+            },
           ],
         },
       },
+    });
+  });
+
+  const corsHeaders = { "access-control-allow-origin": "*" };
+  await page.route("https://example.test/thumb-420.png", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      headers: corsHeaders,
+      body: thumbFile.buffer,
     }),
   );
-  const file = await textureImageFile(page);
-  await page.route("https://example.test/texture.png", (route) =>
-    route.fulfill({ contentType: "image/png", body: file.buffer }),
+  await page.route("https://example.test/thumb-tiff.png", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      headers: corsHeaders,
+      body: thumbFile.buffer,
+    }),
   );
+  await page.route("https://example.test/broken-thumb.png", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      headers: corsHeaders,
+      body: thumbFile.buffer,
+    }),
+  );
+  await page.route("https://example.test/broken-full.png", (route) =>
+    route.abort("failed"),
+  );
+  await page.route("https://example.test/full-texture.png", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      headers: corsHeaders,
+      body: fullFile.buffer,
+    }),
+  );
+  await page.route("https://example.test/rendition-1920.png", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      headers: corsHeaders,
+      body: renditionFile.buffer,
+    }),
+  );
+
   await page.locator("#commons-search-button").click();
-  await expect(page.locator(".commons-card")).toHaveCount(1);
-  await expect(page.locator(".commons-card")).toContainText("CC0");
+  await expect(page.locator(".commons-card")).toHaveCount(3);
+  await expect(page.locator(".commons-card").first()).toContainText("CC0");
+
+  // 1) Web-safe format loads full 1800x900 original directly.
   await page
     .locator(".commons-card")
+    .nth(0)
     .getByRole("button", { name: "Use image" })
     .click();
+  await expect(page.locator("#trainer-source-meta")).toHaveText(
+    "Direct_texture.png (1800 × 900 px)",
+  );
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
     "64 × 64 px patch ready",
   );
-  await expect(page.locator("#trainer-crop-zoom")).toBeEnabled();
+
+  // 2) TIFF format queries 1920px rendition via Action API.
+  await page
+    .locator(".commons-card")
+    .nth(1)
+    .getByRole("button", { name: "Use image" })
+    .click();
+  await expect(page.locator("#trainer-source-meta")).toHaveText(
+    "Giant_scan.tif (1920 × 960 px)",
+  );
+
+  // 3) If high-res load fails, controller falls back cleanly to search thumbnail.
+  await page
+    .locator(".commons-card")
+    .nth(2)
+    .getByRole("button", { name: "Use image" })
+    .click();
+  await expect(page.locator("#trainer-source-meta")).toHaveText(
+    "Broken_highres.png (420 × 210 px · thumbnail fallback)",
+  );
 });
 
 test("About has useful model cards and working Lab links", async ({ page }) => {

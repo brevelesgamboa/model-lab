@@ -1,4 +1,8 @@
-import { licenseGroup, searchCommons } from "../core/commons-search.js";
+import {
+  licenseGroup,
+  resolveFullResImageUrl,
+  searchCommons,
+} from "../core/commons-search.js";
 import { NcaTrainerStore } from "../core/nca-trainer-store.js";
 import { clamp, downloadBlob, sanitizeModelName } from "../core/utils.js";
 import { displayMessage } from "../ui/messages.js";
@@ -6,11 +10,8 @@ import { terminal } from "../ui/terminal.js";
 import { updateRangeProgress } from "../ui/workbench-shell.js";
 
 const VALID_GRID_SIZES = new Set([48, 64, 96]);
-const MAX_SOURCE_EDGE = 1536;
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 const CROP_VIEWPORT_SIZE = 256;
-const CROP_BOX_SIZE = 192;
-const CROP_BOX_MARGIN = (CROP_VIEWPORT_SIZE - CROP_BOX_SIZE) / 2;
 
 export const TRAINER_ENGINE_SPECS = Object.freeze({
   "pyramid-patch-ot": Object.freeze({
@@ -30,6 +31,55 @@ export const TRAINER_ENGINE_SPECS = Object.freeze({
   }),
 });
 
+/**
+ * Computes a square crop rectangle strictly clamped within the source image
+ * bounds at any zoom level so edges never expose out-of-bounds margins.
+ */
+export function computeCropRect({
+  sourceWidth,
+  sourceHeight,
+  zoom = 1,
+  centerX = 0.5,
+  centerY = 0.5,
+  viewportSize = CROP_VIEWPORT_SIZE,
+}) {
+  const width = Math.max(1, Number(sourceWidth) || 1);
+  const height = Math.max(1, Number(sourceHeight) || 1);
+  const safeZoom = clamp(Number.isFinite(Number(zoom)) ? Number(zoom) : 1, 1, 6);
+  const baseSide = Math.min(width, height);
+  const side = Math.min(baseSide, Math.max(1, baseSide / safeZoom));
+  const half = side * 0.5;
+  const maxSx = Math.max(0, width - side);
+  const maxSy = Math.max(0, height - side);
+  const normX = clamp(
+    Number.isFinite(Number(centerX)) ? Number(centerX) : 0.5,
+    0,
+    1,
+  );
+  const normY = clamp(
+    Number.isFinite(Number(centerY)) ? Number(centerY) : 0.5,
+    0,
+    1,
+  );
+  const rawSx = normX * width - half;
+  const rawSy = normY * height - half;
+  const sx = clamp(rawSx, 0, maxSx);
+  const sy = clamp(rawSy, 0, maxSy);
+  const safeSide = Math.min(side, width - sx, height - sy);
+  const cx = sx + safeSide * 0.5;
+  const cy = sy + safeSide * 0.5;
+  return {
+    sx,
+    sy,
+    side: safeSide,
+    cx,
+    cy,
+    centerX: cx / width,
+    centerY: cy / height,
+    displayScale: viewportSize / safeSide,
+  };
+}
+
 function formatByteName(name) {
   return (
     String(name || "texture")
@@ -40,6 +90,15 @@ function formatByteName(name) {
   );
 }
 
+function formatFileSize(bytes) {
+  const numeric = Number(bytes) || 0;
+  if (!numeric) return "";
+  if (numeric >= 1024 * 1024) {
+    return ` · ${(numeric / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return ` · ${Math.max(1, Math.round(numeric / 1024))} KB`;
+}
+
 async function decodeImageFile(file) {
   if (!file || !String(file.type || "").startsWith("image/")) {
     throw new Error("Only PNG, JPG, or WebP image files are supported.");
@@ -47,40 +106,95 @@ async function decodeImageFile(file) {
   if (file.size > MAX_UPLOAD_BYTES) {
     throw new Error(`${file.name} exceeds the 12 MB upload limit.`);
   }
-  let bitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    const url = URL.createObjectURL(file);
+  if (typeof createImageBitmap === "function") {
     try {
-      bitmap = await new Promise((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () =>
-          reject(new Error(`Could not decode ${file.name}.`));
-        image.src = url;
-      });
-    } finally {
-      URL.revokeObjectURL(url);
+      const bitmap = await createImageBitmap(file);
+      const width = bitmap.width || 1;
+      const height = bitmap.height || 1;
+      return {
+        image: bitmap,
+        width,
+        height,
+        cleanup: () => bitmap.close?.(),
+      };
+    } catch {
+      // Fall back to HTMLImageElement decoding below.
     }
   }
-  const originalWidth = bitmap.width || 1;
-  const originalHeight = bitmap.height || 1;
-  const scale = Math.min(
-    1,
-    MAX_SOURCE_EDGE / Math.max(originalWidth, originalHeight),
-  );
-  const width = Math.max(1, Math.round(originalWidth * scale));
-  const height = Math.max(1, Math.round(originalHeight * scale));
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d", { alpha: false });
-  context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = "high";
-  context.drawImage(bitmap, 0, 0, width, height);
-  if (typeof bitmap.close === "function") bitmap.close();
-  return { canvas, originalWidth, originalHeight };
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () =>
+        reject(new Error(`Could not decode ${file.name}.`));
+      element.src = url;
+    });
+    const width = image.naturalWidth || image.width || 1;
+    const height = image.naturalHeight || image.height || 1;
+    return {
+      image,
+      width,
+      height,
+      cleanup: () => {
+        image.src = "";
+        URL.revokeObjectURL(url);
+      },
+    };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+function loadRemoteImage(url, { signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.referrerPolicy = "no-referrer";
+    let settled = false;
+    const cleanupListeners = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      image.src = "";
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    image.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      const width = image.naturalWidth || image.width || 0;
+      const height = image.naturalHeight || image.height || 0;
+      if (!width || !height) {
+        reject(new Error("Loaded remote image has empty dimensions."));
+        return;
+      }
+      resolve({
+        image,
+        width,
+        height,
+        cleanup: () => {
+          image.src = "";
+        },
+      });
+    };
+    image.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      reject(new Error(`Could not load remote image with CORS from ${url}.`));
+    };
+    image.src = url;
+  });
 }
 
 export function createNcaTrainerController({
@@ -94,8 +208,11 @@ export function createNcaTrainerController({
   withExclusiveCompute,
   trainingEngineFactory = null,
 }) {
-  let sourceCanvas = null;
+  let sourceImage = null;
+  let sourceWidth = 0;
+  let sourceHeight = 0;
   let sourceMeta = null;
+  let sourceCleanup = null;
   let cropZoom = 1;
   let cropCenterX = 0.5;
   let cropCenterY = 0.5;
@@ -107,8 +224,17 @@ export function createNcaTrainerController({
   let trainingBusy = false;
   let lossHistory = [];
   let commonsAbortController = null;
+  let commonsSelectionAbortController = null;
   const eventController = new AbortController();
   const patchWorkCanvas = document.createElement("canvas");
+
+  function releaseSource() {
+    sourceCleanup?.();
+    sourceCleanup = null;
+    sourceImage = null;
+    sourceWidth = 0;
+    sourceHeight = 0;
+  }
 
   function currentGridSize() {
     const value = Number(elements.trainerGridSize?.value);
@@ -191,24 +317,18 @@ export function createNcaTrainerController({
   }
 
   function computeCropRegion() {
-    if (!sourceCanvas) return null;
-    const width = sourceCanvas.width;
-    const height = sourceCanvas.height;
-    const baseSide = Math.min(width, height);
-    const side = Math.max(1, baseSide / cropZoom);
-    const half = side * 0.5;
-    const cx = clamp(cropCenterX * width, half, width - half);
-    const cy = clamp(cropCenterY * height, half, height - half);
-    cropCenterX = cx / width;
-    cropCenterY = cy / height;
-    return {
-      sx: cx - half,
-      sy: cy - half,
-      side,
-      cx,
-      cy,
-      displayScale: CROP_BOX_SIZE / side,
-    };
+    if (!sourceImage || !sourceWidth || !sourceHeight) return null;
+    const region = computeCropRect({
+      sourceWidth,
+      sourceHeight,
+      zoom: cropZoom,
+      centerX: cropCenterX,
+      centerY: cropCenterY,
+      viewportSize: CROP_VIEWPORT_SIZE,
+    });
+    cropCenterX = region.centerX;
+    cropCenterY = region.centerY;
+    return region;
   }
 
   function renderCropCanvas() {
@@ -218,7 +338,7 @@ export function createNcaTrainerController({
     context.fillStyle = "#06070a";
     context.fillRect(0, 0, canvas.width, canvas.height);
 
-    const hasSource = Boolean(sourceCanvas);
+    const hasSource = Boolean(sourceImage);
     canvas.classList.toggle("is-empty", !hasSource);
     if (elements.trainerCropZoom) {
       elements.trainerCropZoom.disabled = !hasSource || trainingBusy;
@@ -255,59 +375,41 @@ export function createNcaTrainerController({
     }
 
     const region = computeCropRegion();
-    const scale = region.displayScale;
-    const drawX = canvas.width * 0.5 - region.cx * scale;
-    const drawY = canvas.height * 0.5 - region.cy * scale;
-    const drawW = sourceCanvas.width * scale;
-    const drawH = sourceCanvas.height * scale;
-
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = "high";
-    context.drawImage(sourceCanvas, drawX, drawY, drawW, drawH);
-
-    // Dim outside the square selection box while keeping context visible.
-    context.fillStyle = "rgba(0, 0, 0, 0.58)";
-    context.fillRect(0, 0, canvas.width, CROP_BOX_MARGIN);
-    context.fillRect(
+    context.drawImage(
+      sourceImage,
+      region.sx,
+      region.sy,
+      region.side,
+      region.side,
       0,
-      CROP_BOX_MARGIN + CROP_BOX_SIZE,
+      0,
       canvas.width,
-      CROP_BOX_MARGIN,
-    );
-    context.fillRect(0, CROP_BOX_MARGIN, CROP_BOX_MARGIN, CROP_BOX_SIZE);
-    context.fillRect(
-      CROP_BOX_MARGIN + CROP_BOX_SIZE,
-      CROP_BOX_MARGIN,
-      CROP_BOX_MARGIN,
-      CROP_BOX_SIZE,
+      canvas.height,
     );
 
-    context.strokeStyle = "rgba(255, 255, 255, 0.16)";
+    context.strokeStyle = "rgba(255, 255, 255, 0.2)";
     context.lineWidth = 1;
     for (let i = 1; i <= 2; i += 1) {
-      const offset = CROP_BOX_MARGIN + (CROP_BOX_SIZE * i) / 3;
+      const offset = Math.round((canvas.width * i) / 3) + 0.5;
       context.beginPath();
-      context.moveTo(offset, CROP_BOX_MARGIN);
-      context.lineTo(offset, CROP_BOX_MARGIN + CROP_BOX_SIZE);
-      context.moveTo(CROP_BOX_MARGIN, offset);
-      context.lineTo(CROP_BOX_MARGIN + CROP_BOX_SIZE, offset);
+      context.moveTo(offset, 0);
+      context.lineTo(offset, canvas.height);
+      context.moveTo(0, offset);
+      context.lineTo(canvas.width, offset);
       context.stroke();
     }
 
     context.strokeStyle = "#38bdf8";
-    context.lineWidth = 1.5;
-    context.strokeRect(
-      CROP_BOX_MARGIN,
-      CROP_BOX_MARGIN,
-      CROP_BOX_SIZE,
-      CROP_BOX_SIZE,
-    );
+    context.lineWidth = 1;
+    context.strokeRect(0.5, 0.5, canvas.width - 1, canvas.height - 1);
   }
 
   function extractTargetPatch() {
     const preview = elements.trainerPatchPreview;
     const gridSize = currentGridSize();
-    if (!sourceCanvas) {
+    if (!sourceImage) {
       if (preview) {
         const ctx = preview.getContext("2d", { alpha: false });
         ctx.fillStyle = "#050506";
@@ -333,7 +435,7 @@ export function createNcaTrainerController({
     workContext.imageSmoothingEnabled = true;
     workContext.imageSmoothingQuality = "high";
     workContext.drawImage(
-      sourceCanvas,
+      sourceImage,
       region.sx,
       region.sy,
       region.side,
@@ -455,14 +557,19 @@ export function createNcaTrainerController({
     );
   }
 
-  function applyLoadedSource(canvas, meta) {
-    sourceCanvas = canvas;
+  function applyLoadedSource(image, meta) {
+    releaseSource();
+    sourceImage = image;
+    sourceWidth = meta.width;
+    sourceHeight = meta.height;
     sourceMeta = meta;
+    sourceCleanup = meta.cleanup || null;
     cropZoom = 1;
     cropCenterX = 0.5;
     cropCenterY = 0.5;
     if (elements.trainerSourceMeta) {
-      elements.trainerSourceMeta.textContent = `${meta.title} (${meta.originalWidth} × ${meta.originalHeight})`;
+      const fallbackTag = meta.fallback ? " · thumbnail fallback" : "";
+      elements.trainerSourceMeta.textContent = `${meta.title} (${meta.width} × ${meta.height} px${fallbackTag})`;
     }
     renderCropAndPatch();
     updateTelemetry({
@@ -472,20 +579,23 @@ export function createNcaTrainerController({
       elapsedSeconds: 0,
     });
     setTrainerStatus(
-      `Loaded ${meta.title}. Drag the cropper or adjust zoom to choose your square patch.`,
+      `Loaded ${meta.title} (${meta.width} × ${meta.height} px). Drag the cropper or adjust zoom to choose your square patch.`,
     );
     setStatus("Target image loaded");
   }
 
   async function handleLocalUpload(file) {
     if (!file) return;
+    commonsSelectionAbortController?.abort();
+    commonsSelectionAbortController = null;
     try {
       const decoded = await decodeImageFile(file);
-      applyLoadedSource(decoded.canvas, {
+      applyLoadedSource(decoded.image, {
         title: file.name,
-        originalWidth: decoded.originalWidth,
-        originalHeight: decoded.originalHeight,
+        width: decoded.width,
+        height: decoded.height,
         license: "User provided",
+        cleanup: decoded.cleanup,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -828,48 +938,93 @@ export function createNcaTrainerController({
   }
 
   async function selectCommonsResult(result, button) {
+    commonsSelectionAbortController?.abort();
+    commonsSelectionAbortController = new AbortController();
+    const requestController = commonsSelectionAbortController;
     const originalLabel = button.textContent;
     button.disabled = true;
-    button.textContent = "Fetching";
-    try {
-      const response = await fetch(result.thumbnailUrl, { mode: "cors" });
-      if (!response.ok) {
-        throw new Error(`Image server returned ${response.status}.`);
-      }
-      const blob = await response.blob();
-      const extension = blob.type.includes("png")
-        ? "png"
-        : blob.type.includes("webp")
-          ? "webp"
-          : "jpg";
-      const file = new File(
-        [blob],
-        `${result.title.replace(/[^a-z0-9]+/gi, "_").slice(0, 60)}.${extension}`,
-        { type: blob.type || "image/jpeg" },
+    button.textContent = "Upgrading…";
+    if (elements.trainerSourceMeta) {
+      elements.trainerSourceMeta.textContent = `${result.title} (Loading full-resolution image…)`;
+    }
+    if (elements.commonsStatus) {
+      elements.commonsStatus.textContent = displayMessage(
+        `Loading high-resolution image for ${result.title}…`,
       );
-      const decoded = await decodeImageFile(file);
-      applyLoadedSource(decoded.canvas, {
+    }
+    setTrainerStatus(`Loading high-resolution image for ${result.title}…`);
+    updateTelemetry({ status: "Loading image" });
+    setStatus("Upgrading texture resolution");
+
+    try {
+      let decoded = null;
+      let usedFallback = false;
+      let resolvedUrl = null;
+      try {
+        resolvedUrl = await resolveFullResImageUrl(result, {
+          signal: requestController.signal,
+        });
+        decoded = await loadRemoteImage(resolvedUrl, {
+          signal: requestController.signal,
+        });
+      } catch (highResError) {
+        if (highResError?.name === "AbortError") throw highResError;
+        if (!result.thumbnailUrl || resolvedUrl === result.thumbnailUrl) {
+          throw highResError;
+        }
+        usedFallback = true;
+        terminal(
+          "Commons high-res",
+          `high-res load failed for ${result.title}; falling back to search thumbnail`,
+          "warning",
+        );
+        decoded = await loadRemoteImage(result.thumbnailUrl, {
+          signal: requestController.signal,
+        });
+      }
+
+      if (requestController !== commonsSelectionAbortController) {
+        decoded.cleanup?.();
+        return;
+      }
+
+      applyLoadedSource(decoded.image, {
         title: result.title,
-        originalWidth: decoded.originalWidth,
-        originalHeight: decoded.originalHeight,
+        width: decoded.width,
+        height: decoded.height,
         creator: result.artist,
         license: result.license,
         sourceUrl: result.descriptionUrl,
+        cleanup: decoded.cleanup,
+        fallback: usedFallback,
       });
-      button.textContent = "Loaded";
+      button.disabled = false;
+      button.textContent = originalLabel;
       if (elements.commonsStatus) {
         elements.commonsStatus.textContent = displayMessage(
-          `${result.title} loaded into the square cropper.`,
+          usedFallback
+            ? `${result.title} loaded using search thumbnail fallback (${decoded.width} × ${decoded.height} px).`
+            : `${result.title} loaded at ${decoded.width} × ${decoded.height} px into the square cropper.`,
         );
       }
     } catch (error) {
-      button.textContent = originalLabel;
+      if (error?.name === "AbortError") {
+        button.disabled = false;
+        button.textContent = originalLabel;
+        return;
+      }
       button.disabled = false;
+      button.textContent = originalLabel;
+      if (elements.trainerSourceMeta && !sourceImage) {
+        elements.trainerSourceMeta.textContent = "No image loaded";
+      }
+      updateTelemetry({ status: sourceImage ? "Patch ready" : "Idle" });
       if (elements.commonsStatus) {
         elements.commonsStatus.textContent = displayMessage(
           `Direct import failed: ${error instanceof Error ? error.message : String(error)}. Download from the source page and upload locally.`,
         );
       }
+      setTrainerStatus("Could not load selected Wikimedia image.");
       terminal(
         "Commons import",
         "browser blocked direct image fetch; download locally and upload",
@@ -916,7 +1071,7 @@ export function createNcaTrainerController({
 
       const dimensions = document.createElement("p");
       dimensions.className = "commons-card__meta";
-      dimensions.textContent = `${result.width || "?"} × ${result.height || "?"} · ${result.mime || "image"}`;
+      dimensions.textContent = `${result.width || "?"} × ${result.height || "?"} · ${result.mime || "image"}${formatFileSize(result.bytes)}`;
 
       const actions = document.createElement("div");
       actions.className = "commons-card__actions";
@@ -1014,7 +1169,7 @@ export function createNcaTrainerController({
     elements.trainerCropCanvas?.addEventListener(
       "pointerdown",
       (event) => {
-        if (!sourceCanvas || event.button !== 0) return;
+        if (!sourceImage || event.button !== 0) return;
         const rect = elements.trainerCropCanvas.getBoundingClientRect();
         dragState = {
           pointerId: event.pointerId,
@@ -1036,7 +1191,7 @@ export function createNcaTrainerController({
     elements.trainerCropCanvas?.addEventListener(
       "pointermove",
       (event) => {
-        if (!dragState || dragState.pointerId !== event.pointerId || !sourceCanvas) {
+        if (!dragState || dragState.pointerId !== event.pointerId || !sourceImage) {
           return;
         }
         const region = computeCropRegion();
@@ -1048,8 +1203,15 @@ export function createNcaTrainerController({
         dragState.clientY = event.clientY;
         const nextCx = region.cx - dx / region.displayScale;
         const nextCy = region.cy - dy / region.displayScale;
-        cropCenterX = nextCx / sourceCanvas.width;
-        cropCenterY = nextCy / sourceCanvas.height;
+        const clamped = computeCropRect({
+          sourceWidth,
+          sourceHeight,
+          zoom: cropZoom,
+          centerX: nextCx / sourceWidth,
+          centerY: nextCy / sourceHeight,
+        });
+        cropCenterX = clamped.centerX;
+        cropCenterY = clamped.centerY;
         renderCropAndPatch();
       },
       options,
@@ -1154,6 +1316,8 @@ export function createNcaTrainerController({
   function dispose() {
     eventController.abort();
     commonsAbortController?.abort();
+    commonsSelectionAbortController?.abort();
+    releaseSource();
     activeTrainingSession?.stop?.();
     activeTrainingSession = null;
   }
