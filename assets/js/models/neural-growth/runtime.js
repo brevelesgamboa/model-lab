@@ -28,6 +28,7 @@ import {
 
 import { GpuVitalityProbe, PROBE_SIZE, SNAPSHOT_SIZE } from "./vitality-probe.js";
 import { INTENT_SIZE } from "./vitality-watchdog.js";
+import { BRUSH_COVERAGE_GLSL, patternCode, normalizePatternScale } from "./brush-patterns.js";
 import {
   ANGLE_GLSL,
   GEOMETRY_GLSL,
@@ -36,6 +37,11 @@ import {
 } from "./geometry-field.js";
 
 let nextRuntimeGeneration = 0;
+
+export function rewindHistoryDepth(size, maxLayers) {
+  const desired = size <= 256 ? 64 : size <= 512 ? 24 : 12;
+  return Math.max(1, Math.min(desired, Math.floor(maxLayers) || 1));
+}
 
 export { SPIRAL_MAX_PITCH_DEGREES, SPIRAL_MAX_PITCH_RADIANS };
 
@@ -442,13 +448,11 @@ uniform sampler2D u_barrier;
 uniform ivec2 u_center;
 uniform float u_radius;
 uniform int u_barrierMode;
+${BRUSH_COVERAGE_GLSL}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec2 distance = vec2(abs(p - u_center));
-  distance = min(distance, vec2(float(u_size)) - distance);
-  float dist = length(distance);
   float current = texelFetch(u_barrier, p, 0).r;
-  if (dist <= u_radius) {
+  if (brushTouches(brushCoverage(p, u_center, u_radius))) {
     float target = u_barrierMode == 1 ? 1.0 : 0.0;
     out_color = vec4(target, 0.0, 0.0, 1.0);
   } else {
@@ -458,19 +462,20 @@ void main() {
 
 const ORIENTATION_PASS = `${PREFIX}
 uniform sampler2D u_orientation;
+uniform sampler2D u_barrier;
+uniform int u_lockBarrier;
 uniform ivec2 u_center;
 uniform float u_radius;
 uniform float u_strokeAngle;
 uniform int u_orientMode;
 ${ANGLE_GLSL}
+${BRUSH_COVERAGE_GLSL}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec2 distance = vec2(abs(p - u_center));
-  distance = min(distance, vec2(float(u_size)) - distance);
-  float dist = length(distance);
   vec4 current = texelFetch(u_orientation, p, 0);
-  if (dist <= u_radius) {
-    float weight = (1.0 - smoothstep(u_radius * 0.25, u_radius, dist));
+  float weight = brushCoverage(p, u_center, u_radius);
+  if (u_lockBarrier == 1 && texelFetch(u_barrier, p, 0).r > 0.5) { out_color = current; return; }
+  if (brushTouches(weight)) {
     if (u_orientMode == 1) {
       vec2 targetDir = vec2(cos(u_strokeAngle), sin(u_strokeAngle));
       vec2 existingDir = current.b > 0.05 ? (current.rg * 2.0 - 1.0) : targetDir;
@@ -486,6 +491,30 @@ void main() {
   }
 }
 `;
+
+const REWIND_PASS = `${PREFIX}
+uniform sampler2D u_state;
+uniform sampler2D u_barrier;
+uniform highp sampler2DArray u_history;
+uniform ivec2 u_center;
+uniform float u_radius;
+uniform int u_lockBarrier;
+uniform int u_historyLayer;
+uniform int u_historyNextLayer;
+uniform float u_historyBlend;
+${BRUSH_COVERAGE_GLSL}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 xy = ivec2(p.x % u_size, p.y);
+  vec4 current = texelFetch(u_state, p, 0);
+  float coverage = brushCoverage(xy, u_center, u_radius);
+  if (!brushTouches(coverage) || (u_lockBarrier == 1 && texelFetch(u_barrier, xy, 0).r > 0.5)) {
+    out_color = current; return;
+  }
+  vec4 past = mix(texelFetch(u_history, ivec3(p, u_historyLayer), 0),
+                  texelFetch(u_history, ivec3(p, u_historyNextLayer), 0), u_historyBlend);
+  out_color = mix(current, past, coverage);
+}`;
 
 const DISTURB = `${PREFIX}
 uniform sampler2D u_state;
@@ -505,6 +534,8 @@ uniform sampler2D u_recoverySeed;
 uniform int u_hasRecoverySeed;
 uniform int u_lockBarrier;
 ${ANGLE_GLSL}
+${BRUSH_COVERAGE_GLSL}
+uniform int u_legacyFootprint;
 vec3 rgbToHsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
   vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
@@ -528,15 +559,16 @@ void main() {
   float weight = 0.0;
   if (u_automatic == 1) {
     weight = (1.0 - smoothstep(u_radius * 0.35, u_radius, dist)) * clamp(u_strength, 0.0, 1.0);
-  } else if (u_mode == 5 || u_mode == 6 || u_mode == 7 || u_mode == 8) {
+  } else if (u_legacyFootprint == 1) {
     float angle = directionAngle(delta, 0.0);
     float rMod = u_radius * (1.0 + 0.22 * cos(3.0 * angle + 1.25) + 0.12 * sin(5.0 * angle));
     if (dist <= rMod) {
       float sigma = max(2.0, rMod * 0.45);
       weight = exp(-(dist * dist) / (2.0 * sigma * sigma)) * u_strength;
     }
-  } else if (dist <= u_radius) {
-    weight = (1.0 - smoothstep(u_radius * 0.35, u_radius, dist));
+  } else {
+    weight = brushCoverage(xy, u_center, u_radius);
+    if (u_mode >= 5 && u_mode <= 8) weight *= u_strength;
   }
   if (weight <= 0.0 || (u_automatic == 0 && weight < 0.001)) {
     out_color = texelFetch(u_state, p, 0);
@@ -1077,6 +1109,7 @@ export class TextureNcaRuntime {
         disturb: DISTURB,
         barrier: BARRIER_PASS,
         orientation: ORIENTATION_PASS,
+        rewind: REWIND_PASS,
         visualize: VISUALIZE,
         echo: ECHO_PASS,
       })) {
@@ -1101,6 +1134,11 @@ export class TextureNcaRuntime {
       this.weights = model.layers.map((layer) =>
         this.allocate(layer.shape[1] / 4, layer.shape[0], false, layer.weights),
       );
+      this.history = this.allocate(size * 3, size, false, null, {
+        target: gl.TEXTURE_2D_ARRAY,
+        depth: rewindHistoryDepth(size, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS)),
+      });
+      this.historyEpoch = 0;
       this.rotation = 0;
       this.topology = "square";
       this.coordinateTransform = "cartesian";
@@ -1131,7 +1169,7 @@ export class TextureNcaRuntime {
       );
   }
 
-  allocate(width, height, renderTarget, data = null) {
+  allocate(width, height, renderTarget, data = null, { target = this.gl.TEXTURE_2D, depth = 1 } = {}) {
     const gl = this.gl;
     if (Math.max(width, height) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) {
       throw new Error("The simulation exceeds this device's texture limit.");
@@ -1139,12 +1177,14 @@ export class TextureNcaRuntime {
     const texture = gl.createTexture();
     if (!texture) throw new Error("Could not allocate texture.");
     this.textures.push(texture);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(
+    gl.bindTexture(target, texture);
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (target === gl.TEXTURE_2D_ARRAY) {
+      gl.texStorage3D(target, 1, gl.RGBA8, width, height, depth);
+    } else gl.texImage2D(
       gl.TEXTURE_2D,
       0,
       gl.RGBA8,
@@ -1174,8 +1214,8 @@ export class TextureNcaRuntime {
         throw new Error("NCA framebuffer is incomplete.");
       }
     }
-    this.textureBytes += width * height * 4;
-    return { texture, framebuffer, width, height };
+    this.textureBytes += width * height * depth * 4;
+    return { texture, framebuffer, width, height, depth, target };
   }
 
   allocateEchoTarget(width, height) {
@@ -1223,7 +1263,7 @@ export class TextureNcaRuntime {
     if (textureIndex !== -1) {
       this.gl.deleteTexture(target.texture);
       this.textures.splice(textureIndex, 1);
-      this.textureBytes -= target.width * target.height * 4;
+      this.textureBytes -= target.width * target.height * (target.depth || 1) * 4;
     }
     if (framebufferIndex !== -1) {
       this.gl.deleteFramebuffer(target.framebuffer);
@@ -1254,7 +1294,7 @@ export class TextureNcaRuntime {
     let unit = 0;
     for (const [key, buffer] of Object.entries(inputs)) {
       gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_2D, buffer.texture);
+      gl.bindTexture(buffer.target ?? gl.TEXTURE_2D, buffer.texture);
       gl.uniform1i(location(key), unit);
       unit += 1;
     }
@@ -1291,12 +1331,65 @@ export class TextureNcaRuntime {
           "u_stepSeed",
           "u_flowField",
           "u_velocitySize",
+          "u_brushPattern",
+          "u_historyLayer",
+          "u_historyNextLayer",
+          "u_legacyFootprint",
         ].includes(key)
       )
         gl.uniform1i(location(key), value);
       else gl.uniform1f(location(key), value);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  resetHistory({ capture = true } = {}) {
+    this.historyEpoch = (this.historyEpoch || 0) + 1;
+    this.validSnapshots = 0;
+    this.historyWriteIndex = 0;
+    this.historyPinned = false;
+    this.rewindLookback = 1;
+    this._rewindTimestamp = null;
+    if (capture && this.history && !this.lost && !this.disposed) this.recordHistory();
+  }
+
+  recordHistory() {
+    if (!this.history || this.historyPinned || this.lost || this.disposed) return false;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.state.framebuffer);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.history.texture);
+    gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, this.historyWriteIndex, 0, 0, this.state.width, this.state.height);
+    this.historyWriteIndex = (this.historyWriteIndex + 1) % this.history.depth;
+    this.validSnapshots = Math.min(this.history.depth, this.validSnapshots + 1);
+    return true;
+  }
+
+  beginRewind(timestamp = performance.now()) {
+    this.historyPinned = true;
+    this.rewindLookback = 1;
+    this._rewindTimestamp = timestamp;
+  }
+
+  endRewind() {
+    this.historyPinned = false;
+    this._rewindTimestamp = null;
+  }
+
+  rewindSelection(timestamp = performance.now()) {
+    if (!this.history || this.validSnapshots < 2) return null;
+    if (this.historyPinned && this._rewindTimestamp !== null) {
+      // One elapsed-time cursor shared by every interpolated dab in this frame.
+      this.rewindLookback += Math.max(0, timestamp - this._rewindTimestamp) * 0.012;
+      this._rewindTimestamp = Math.max(timestamp, this._rewindTimestamp);
+    }
+    this.rewindLookback = Math.min(this.validSnapshots - 1, this.rewindLookback || 1);
+    const age = Math.floor(this.rewindLookback);
+    const layer = (lookback) => (this.historyWriteIndex - 1 - lookback + this.history.depth) % this.history.depth;
+    return {
+      u_historyLayer: layer(age),
+      u_historyNextLayer: layer(Math.min(this.validSnapshots - 1, age + 1)),
+      u_historyBlend: this.rewindLookback - age,
+    };
   }
 
   restart(seed = this.seed) {
@@ -1346,7 +1439,7 @@ export class TextureNcaRuntime {
     }
     if (this.model.startup?.seedState === "noise") {
       this.writeState(
-        createInitialState(this.size, this.seed, this.model.startup),
+        createInitialState(this.size, this.seed, this.model.startup), { resetHistory: false },
       );
     } else {
       for (const buffer of [this.state, this.nextState]) {
@@ -1358,9 +1451,10 @@ export class TextureNcaRuntime {
     this.clearMotionField();
     this.steps = 0;
     if (this._guideSource) {
-      this.seedFromPhoto(this._guideSource, { mode: this.photoAnchorMode });
+      this.seedFromPhoto(this._guideSource, { mode: this.photoAnchorMode, resetHistory: false });
       this.applyPhotoContours(this.photoContourStrength);
     }
+    this.resetHistory();
   }
 
   _photoProgram(name, source) {
@@ -1371,7 +1465,7 @@ export class TextureNcaRuntime {
     }
   }
 
-  seedFromPhoto(sourceImage, { mode = this.photoAnchorMode, noiseStd = 0.025 } = {}) {
+  seedFromPhoto(sourceImage, { mode = this.photoAnchorMode, noiseStd = 0.025, resetHistory = true } = {}) {
     this.assertActive();
     const canvas = this._guideCanvas || document.createElement("canvas");
     canvas.width = canvas.height = this.size;
@@ -1406,6 +1500,7 @@ export class TextureNcaRuntime {
     }
     this.invalidateVitality();
     this.clearEchoHistory();
+    if (resetHistory) this.resetHistory();
   }
 
   clearEchoHistory() {
@@ -1448,11 +1543,13 @@ export class TextureNcaRuntime {
       this._manualOrientation = null;
     }
     this.invalidateVitality();
+    this.resetHistory();
   }
 
   _editOrientation(uniforms) {
     this.run("orientation", this.nextOrientation, {
       u_orientation: this._manualOrientation || this.orientation,
+      u_barrier: this.barrier,
     }, uniforms);
     if (this._manualOrientation) {
       [this._manualOrientation, this.nextOrientation] = [this.nextOrientation, this._manualOrientation];
@@ -1588,6 +1685,7 @@ export class TextureNcaRuntime {
       );
       [this.state, this.nextState] = [this.nextState, this.state];
       this.steps += 1;
+      if (this.steps <= 4 || this.steps % 2 === 0) this.recordHistory();
     }
   }
 
@@ -1694,6 +1792,9 @@ export class TextureNcaRuntime {
       strokeAngle = 0,
       lockBarrier = true,
       strength = 1.0,
+      brushPattern = "soft",
+      patternScale = 4,
+      timestamp,
     } = {},
   ) {
     this.assertActive();
@@ -1711,12 +1812,28 @@ export class TextureNcaRuntime {
     ) {
       throw new RangeError("Disturbance must lie within the simulation grid.");
     }
+    const coverage = {
+      u_brushPattern: patternCode(brushPattern),
+      u_patternScale: normalizePatternScale(patternScale),
+    };
+    if (mode === "rewind") {
+      const selection = this.rewindSelection(timestamp);
+      if (!selection) return false;
+      this.run("rewind", this.nextState, {
+        u_state: this.state, u_barrier: this.barrier, u_history: this.history,
+      }, {
+        ...coverage, ...selection, u_center: [x, y], u_radius: radius,
+        u_lockBarrier: lockBarrier ? 1 : 0,
+      });
+      [this.state, this.nextState] = [this.nextState, this.state];
+      return true;
+    }
     if (mode === "freeze") {
       this.run(
         "barrier",
         this.nextBarrier,
         { u_barrier: this.barrier },
-        { u_center: [x, y], u_radius: radius, u_barrierMode: 1 },
+        { ...coverage, u_center: [x, y], u_radius: radius, u_barrierMode: 1 },
       );
       [this.barrier, this.nextBarrier] = [this.nextBarrier, this.barrier];
       return;
@@ -1726,13 +1843,14 @@ export class TextureNcaRuntime {
         "barrier",
         this.nextBarrier,
         { u_barrier: this.barrier },
-        { u_center: [x, y], u_radius: radius, u_barrierMode: 0 },
+        { ...coverage, u_center: [x, y], u_radius: radius, u_barrierMode: 0 },
       );
       [this.barrier, this.nextBarrier] = [this.nextBarrier, this.barrier];
       return;
     }
     if (mode === "groom") {
       this._editOrientation({
+        ...coverage, u_lockBarrier: lockBarrier ? 1 : 0,
         u_center: [x, y], u_radius: radius,
         u_strokeAngle: strokeAngle, u_orientMode: 1,
       });
@@ -1741,10 +1859,11 @@ export class TextureNcaRuntime {
     if (mode === "erase") {
       this.run(
         "barrier", this.nextBarrier, { u_barrier: this.barrier },
-        { u_center: [x, y], u_radius: radius, u_barrierMode: 0 },
+        { ...coverage, u_center: [x, y], u_radius: radius, u_barrierMode: 0 },
       );
       [this.barrier, this.nextBarrier] = [this.nextBarrier, this.barrier];
       this._editOrientation({
+        ...coverage, u_lockBarrier: 0,
         u_center: [x, y], u_radius: radius,
         u_strokeAngle: 0, u_orientMode: 0,
       });
@@ -1776,6 +1895,8 @@ export class TextureNcaRuntime {
         u_recoverySeed: this._recoverySeed || this.state,
       },
       {
+        ...coverage,
+        u_legacyFootprint: brushPattern === "soft" && (mode.startsWith("kick_") || mode === "shockwave") ? 1 : 0,
         u_hasRecoverySeed: this._recoverySeed ? 1 : 0,
         u_seedNoise:
           (Math.max(
@@ -2073,7 +2194,7 @@ export class TextureNcaRuntime {
     return data;
   }
 
-  writeState(data) {
+  writeState(data, { resetHistory = true } = {}) {
     this.assertActive();
     this.invalidateVitality();
     if (
@@ -2109,6 +2230,7 @@ export class TextureNcaRuntime {
         packed,
       );
     }
+    if (resetHistory) this.resetHistory();
   }
 
   getLastUpdateMask() {
@@ -2134,6 +2256,7 @@ export class TextureNcaRuntime {
   handleContextLoss(event) {
     event?.preventDefault?.();
     this.lost = true;
+    this.resetHistory({ capture: false });
     this.invalidateVitality();
     this._vitalityProbe?.dispose();
   }
@@ -2322,6 +2445,8 @@ export class TextureNcaRuntime {
       renderer: this.renderer,
       disposed: this.disposed,
       contextLost: this.lost,
+      history: { depth: this.history?.depth || 0, validSnapshots: this.validSnapshots || 0,
+        epoch: this.historyEpoch || 0, pinned: Boolean(this.historyPinned) },
       resources: {
         textures: this.textures.length,
         framebuffers: this.framebuffers.length,
@@ -2337,6 +2462,7 @@ export class TextureNcaRuntime {
     this.invalidateVitality();
     this._vitalityProbe?.dispose();
     this.disposed = true;
+    this.resetHistory({ capture: false });
     this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
     if (this.gl) {
       for (const handle of this.textures) this.gl.deleteTexture(handle);
@@ -2350,6 +2476,7 @@ export class TextureNcaRuntime {
     this.programs.length = 0;
     this.vao = null;
     this.textureBytes = 0;
+    this.history = null;
     this._motionFieldTexture = null;
     this._motionFieldMax = 0;
     this._protectionTexture = null;

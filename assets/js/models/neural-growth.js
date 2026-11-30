@@ -4,6 +4,7 @@ import { detectCapabilities } from "../core/quality.js";
 import { validateCheckpoint } from "./neural-growth/reference.js";
 import { ELIGIBLE_TILE_MINIMUM } from "./neural-growth/vitality-probe.js";
 import { TextureNcaRuntime, clampGeometryTwist } from "./neural-growth/runtime.js";
+import { BRUSH_PATTERNS, normalizePatternScale } from "./neural-growth/brush-patterns.js";
 import {
   PHOTO_GUIDE_INITIAL_ANCHOR,
   photoSourceSize,
@@ -89,6 +90,7 @@ export class NeuralGrowthModel {
     this._requestedPattern = DEFAULT_PATTERN;
     this._loadingPattern = false;
     this._runtime = null;
+    this._rewindRuntime = null;
     this._guidePhoto = null;
     this._guidePhotoInfo = null;
     this._needsRuntime = false;
@@ -964,7 +966,7 @@ export class NeuralGrowthModel {
         step: 1,
         default: 16,
         modulation: false,
-        help: "Pointer disturbance and shockwave brush radius in grid cells.",
+        help: "Interactive brush radius in grid cells.",
       },
       {
         key: "disturbanceMode",
@@ -1001,11 +1003,11 @@ export class NeuralGrowthModel {
             guidance: "Inverts cell polarity locally to generate high-contrast cellular blooms.",
           },
           {
-            value: "shockwave",
-            label: "Ripple",
+            value: "rewind",
+            label: "Rewind",
             compute: "balanced",
-            tag: "ripple",
-            guidance: "Emits expanding optical ripples and fluid disturbances from pointer taps.",
+            tag: "restore",
+            guidance: "Hold to restore earlier cell states. Current freeze boundaries and flow remain in place.",
           },
           {
             value: "infuse",
@@ -1013,13 +1015,6 @@ export class NeuralGrowthModel {
             compute: "balanced",
             tag: "detail",
             guidance: "Injects hidden-channel variation for cells to organically weave into new texture.",
-          },
-          {
-            value: "prune",
-            label: "Prune",
-            compute: "balanced",
-            tag: "relax",
-            guidance: "Relaxes hidden-channel overgrowth toward equilibrium without erasing surface colors.",
           },
           {
             value: "freeze",
@@ -1043,7 +1038,17 @@ export class NeuralGrowthModel {
             guidance: "Aligns directional perception filters along pointer brush drag angles.",
           },
         ],
-        help: "Interactive brush: Erase, Noise, Color, Invert, Ripple, Infuse detail, Prune overgrowth, Freeze barrier, Unfreeze barrier, or Flow direction.",
+        help: "Interactive brush: Erase, Noise, Color, Invert, Rewind, Infuse, Freeze, Unfreeze, or Flow.",
+      },
+      {
+        key: "brushPattern", label: "BRUSH PATTERN", type: "select", default: "soft",
+        options: BRUSH_PATTERNS, modulation: false,
+        help: "Shape shared by painting, freeze barriers, flow and rewind.",
+      },
+      {
+        key: "patternScale", label: "PATTERN SCALE", type: "range", default: 4,
+        min: 1, max: 12, step: 1, modulation: false,
+        help: "Number of repeats within the brush; dots and hatch stay anchored to the field.",
       },
       {
         key: "dyeColor",
@@ -1486,6 +1491,7 @@ export class NeuralGrowthModel {
   }
 
   _afterPhotoEdit() {
+    this.endRewind();
     this._queuedDisturbances = [];
     this.cancelAudio({ all: true, reason: "photo-guide-edited" });
     this._resetVitality();
@@ -1552,6 +1558,7 @@ export class NeuralGrowthModel {
   }
 
   cancel() {
+    this.endRewind();
     this._rawStateView = false;
     this._epoch += 1;
     this._abort?.abort();
@@ -1689,6 +1696,7 @@ export class NeuralGrowthModel {
       if (num === 128) return 128;
       return 256;
     }
+    if (key === "patternScale") return normalizePatternScale(value);
     if (key === "displayFilter") {
       if (value === "crisp") return "crisp";
       return "smooth";
@@ -1879,6 +1887,8 @@ export class NeuralGrowthModel {
       key === "channelView" ||
       key === "displayFilter" ||
       key === "brushRadius" ||
+      key === "brushPattern" ||
+      key === "patternScale" ||
       key === "resonanceMode" ||
       key === "resonanceDrift" ||
       key === "resonanceFeedback" ||
@@ -2060,6 +2070,7 @@ export class NeuralGrowthModel {
             this._runtime.size,
             parameters.simulationSize,
           );
+        this.endRewind();
         this._runtime?.dispose();
         this._runtime = candidate;
         if (!preserveProtection) this._recoveryIntent.clear();
@@ -2252,6 +2263,7 @@ export class NeuralGrowthModel {
   }
 
   restart() {
+    this.endRewind();
     if (this.lastError) {
       // Explicit retry is the only way to repeat a failed configuration.
       this.lastError = null;
@@ -2295,9 +2307,13 @@ export class NeuralGrowthModel {
       1,
       Math.min(Math.floor(size / 2), Math.round(radius)),
     );
+    const patternOptions = {
+      brushPattern: options.brushPattern ?? this._parameters.brushPattern ?? "soft",
+      patternScale: normalizePatternScale(options.patternScale ?? this._parameters.patternScale),
+    };
     this._vitalityWatchdog.noteManualEdit(performance.now());
-    if (!["freeze", "thaw", "groom"].includes(mode)) {
-      if (this._recoveryIntent.edit(clampedX, clampedY, clampedRadius, size, mode === "erase" || mode === "prune")) {
+    if (!["freeze", "thaw", "groom", "rewind"].includes(mode)) {
+      if (this._recoveryIntent.edit(clampedX, clampedY, clampedRadius, size, mode === "erase" || mode === "prune", patternOptions)) {
         this._syncRecoveryProtection();
       }
     }
@@ -2308,6 +2324,9 @@ export class NeuralGrowthModel {
       this._queuedDisturbances.shift();
     }
     this._queuedDisturbances.push({
+      ...patternOptions,
+      timestamp: options.timestamp ?? performance.now(),
+      lockBarrier: options.lockBarrier ?? (this._parameters.barrierLock || "mask") === "mask",
       x: clampedX,
       y: clampedY,
       radius: clampedRadius,
@@ -2351,7 +2370,6 @@ export class NeuralGrowthModel {
   _drainDisturbances() {
     if (!this._runtime || this._queuedDisturbances.length === 0) return false;
     let applied = false;
-    const lockBarrier = (this._parameters.barrierLock || "mask") === "mask";
     while (this._queuedDisturbances.length > 0) {
       const {
         x,
@@ -2362,6 +2380,10 @@ export class NeuralGrowthModel {
         strokeAngle,
         watercolor,
         organicSprout,
+        brushPattern,
+        patternScale,
+        timestamp,
+        lockBarrier,
       } = this._queuedDisturbances.shift();
       try {
         const rgb = hexToRgb(dyeColor || this._parameters.dyeColor || "#00f0ff");
@@ -2370,6 +2392,9 @@ export class NeuralGrowthModel {
             dyeColor: rgb,
             strokeAngle: strokeAngle || 0,
             lockBarrier,
+            brushPattern,
+            patternScale,
+            timestamp,
           };
           let effectiveMode = mode;
           if (watercolor && mode === "dye") {
@@ -2387,7 +2412,7 @@ export class NeuralGrowthModel {
           }
           this._runtime.disturb(x, y, radius, effectiveMode, opts);
         } else {
-          this._runtime.disturb(x, y, radius);
+          this._runtime.disturb(x, y, radius, "erase", { brushPattern, patternScale });
         }
         applied = true;
       } catch (_) {
@@ -2410,6 +2435,22 @@ export class NeuralGrowthModel {
       this._audioResponse.interact(this._audioResponse.pointerDown, performance.now());
       this._runRuntime(() => this._runtime?.clearBarrier());
     }
+  }
+
+  beginRewind(timestamp = performance.now()) {
+    this.endRewind();
+    if (!this.ready) return;
+    this._rewindRuntime = this._runtime;
+    this._runtime.beginRewind?.(timestamp);
+  }
+
+  endRewind() {
+    this._rewindRuntime?.endRewind?.();
+    this._rewindRuntime = null;
+  }
+
+  get isRewinding() {
+    return this._rewindRuntime === this._runtime && Boolean(this._runtime?.historyPinned);
   }
 
   noteManualControlEdit() {
@@ -2939,6 +2980,7 @@ export class NeuralGrowthModel {
   }
 
   dispose() {
+    this.endRewind();
     this.cancel();
     this._disposed = true;
     this._runtime?.dispose();

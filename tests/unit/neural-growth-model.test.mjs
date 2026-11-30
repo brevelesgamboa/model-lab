@@ -150,7 +150,7 @@ test("redraws, palette, speed, rotation, topology, zoom, viewport and snapshots 
   assert.equal(runtimes.length, 1);
   assert.equal(runtimes[0].steps, 1);
   assert.equal(runtimes[0].restarts, 0);
-  assert.deepEqual(runtimes[0].disturbances, [[12, 34, 8]]);
+  assert.deepEqual(runtimes[0].disturbances.map((call) => call.slice(0, 3)), [[12, 34, 8]]);
 });
 
 test("snapshots inherit the active viewport and preserve echo history", async (context) => {
@@ -288,16 +288,16 @@ test("queueDisturbance and queueDisturbanceStroke bound queue depth and interpol
 
   await model.render(canvas, params, 1);
   assert.equal(runtimes[0].disturbances.length, 1);
-  assert.deepEqual(runtimes[0].disturbances[0], [10, 20, 6]);
+  assert.deepEqual(runtimes[0].disturbances[0], [10, 20, 6, "erase", { brushPattern: "soft", patternScale: 4 }]);
 
   runtimes[0].disturbances.length = 0;
   model.queueDisturbanceStroke(10, 10, 10, 30, 4);
   assert.equal(runtimes[0].disturbances.length, 0);
   await model.render(canvas, params, 2);
   assert.ok(runtimes[0].disturbances.length >= 5);
-  assert.deepEqual(runtimes[0].disturbances[0], [10, 10, 4]);
+  assert.deepEqual(runtimes[0].disturbances[0].slice(0, 3), [10, 10, 4]);
   assert.deepEqual(
-    runtimes[0].disturbances[runtimes[0].disturbances.length - 1],
+    runtimes[0].disturbances[runtimes[0].disturbances.length - 1].slice(0, 3),
     [10, 30, 4],
   );
 
@@ -307,7 +307,7 @@ test("queueDisturbance and queueDisturbanceStroke bound queue depth and interpol
   }
   await model.render(canvas, params, 3);
   assert.equal(runtimes[0].disturbances.length, 64);
-  assert.deepEqual(runtimes[0].disturbances[63], [99, 99, 4]);
+  assert.deepEqual(runtimes[0].disturbances[63].slice(0, 3), [99, 99, 4]);
 });
 
 test("brush strokes across a panned torus seam stay near the cursor", async (context) => {
@@ -315,13 +315,13 @@ test("brush strokes across a panned torus seam stay near the cursor", async (con
   await model.render(canvas, params, 0);
   model.queueDisturbanceStroke(126, 64, 2, 64, 2);
   await model.render(canvas, params, 1);
-  assert.deepEqual(runtimes[0].disturbances, [
+  assert.deepEqual(runtimes[0].disturbances.map((call) => call.slice(0, 3)), [
     [126, 64, 2], [127, 64, 2], [0, 64, 2], [1, 64, 2], [2, 64, 2],
   ]);
   runtimes[0].disturbances.length = 0;
   model.queueDisturbanceStroke(64, 2, 64, 126, 2);
   await model.render(canvas, params, 2);
-  assert.deepEqual(runtimes[0].disturbances, [
+  assert.deepEqual(runtimes[0].disturbances.map((call) => call.slice(0, 3)), [
     [64, 2, 2], [64, 1, 2], [64, 0, 2], [64, 127, 2], [64, 126, 2],
   ]);
 });
@@ -336,7 +336,9 @@ test("interactive brushes dispatch chromophore, shockwave, stasis freeze/thaw an
   assert.equal(runtimes[0].disturbances[0][1], 25);
   assert.equal(runtimes[0].disturbances[0][2], 8);
   assert.equal(runtimes[0].disturbances[0][3], "dye");
-  assert.deepEqual(runtimes[0].disturbances[0][4], { dyeColor: [1, 0, 160 / 255], strokeAngle: 0, lockBarrier: true });
+  const { timestamp, ...brushOptions } = runtimes[0].disturbances[0][4];
+  assert.ok(Number.isFinite(timestamp));
+  assert.deepEqual(brushOptions, { dyeColor: [1, 0, 160 / 255], strokeAngle: 0, lockBarrier: true, brushPattern: "soft", patternScale: 4 });
 
   runtimes[0].disturbances.length = 0;
   await model.render(canvas, { ...params, disturbanceMode: "dye", dyeColor: "#ff00a0", barrierLock: "draw" }, 2);

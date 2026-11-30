@@ -8,6 +8,7 @@ import { PATTERNS } from "../models/neural-growth/patterns.js";
 import { createGrowthVitalityHud } from "../ui/growth-vitality-hud.js";
 import { rhythmController } from "../core/rhythm-controller.js";
 import { drawPhotoCover } from "../models/neural-growth/photo-guide.js";
+import { BRUSH_PATTERNS, hasPatternScale, shouldSeedDormantBrush } from "../models/neural-growth/brush-patterns.js";
 import {
   licenseGroup,
   resolveFullResImageUrl,
@@ -563,6 +564,17 @@ export function createGrowthController({
             }
           }
         }
+        if (elements.growthBrushPattern) {
+          const select = elements.growthBrushPattern;
+          if (!select.options.length) {
+            for (const { value, label } of BRUSH_PATTERNS) select.add(new Option(label, value));
+          }
+          select.value = model.parameters?.brushPattern || "soft";
+        }
+        if (elements.growthPatternScaleOptions)
+          elements.growthPatternScaleOptions.hidden = !hasPatternScale(model.parameters?.brushPattern);
+        if (elements.growthPatternScale)
+          elements.growthPatternScale.value = String(model.parameters?.patternScale ?? 4);
         if (elements.growthFreezeOptions) {
           elements.growthFreezeOptions.hidden =
             currentMode !== "freeze" && currentMode !== "thaw";
@@ -651,6 +663,22 @@ export function createGrowthController({
 
   let lastCoord = null;
   let pendingPausedRender = false;
+  let rewindFrame = null;
+
+  function holdRewind(timestamp) {
+    rewindFrame = null;
+    const model = activeModel();
+    if (pointerId === null || model !== pointerModel || !model?.ready ||
+        !model.isRewinding || model.parameters?.disturbanceMode !== "rewind") {
+      pointerModel?.endRewind?.();
+      return;
+    }
+    if (lastCoord) {
+      model.queueDisturbance(lastCoord.gx, lastCoord.gy, Number(model.parameters?.brushRadius) || 16, "rewind", { timestamp });
+      schedulePausedRender();
+    }
+    rewindFrame = requestAnimationFrame(holdRewind);
+  }
 
   function schedulePausedRender() {
     if (pendingPausedRender) return;
@@ -658,7 +686,7 @@ export function createGrowthController({
     requestAnimationFrame(async () => {
       pendingPausedRender = false;
       const model = activeModel();
-      if (!model || model.isClockRunning) return;
+      if (!model || (model.isClockRunning && Number(model.parameters?.growthSpeed) > 0)) return;
       try {
         await render({ forceAnalysis: true });
       } catch (_) {}
@@ -677,7 +705,6 @@ export function createGrowthController({
     );
   }
 
-  let lastPointerRippleTime = 0;
   let isCentering = false;
 
   function updateCenterFromPointer(coords, model) {
@@ -696,7 +723,7 @@ export function createGrowthController({
 
   function handlePointerDown(event) {
     const model = activeModel();
-    if (!model?.ready || event.button !== 0) return;
+    if (!model?.ready || event.button !== 0 || pointerId !== null) return;
     pointerModel = model;
     model.notePointerInteraction?.(true);
     pointerId = event.pointerId;
@@ -719,7 +746,7 @@ export function createGrowthController({
     const isStandardView =
       channelView === "phenotype" || channelView === "xray";
     if (
-      mode !== "erase" &&
+      shouldSeedDormantBrush(mode) &&
       model.isClockRunning &&
       speed > 0 &&
       isStandardView &&
@@ -728,11 +755,11 @@ export function createGrowthController({
     ) {
       model.queueDisturbance(coords.gx, coords.gy, radius, "noise");
     }
-    model.queueDisturbance(coords.gx, coords.gy, radius, mode);
-    if (mode === "shockwave") {
-      lastPointerRippleTime = performance.now();
-      model.triggerRipple(coords.gx, coords.gy, radius);
+    if (mode === "rewind") {
+      model.beginRewind(performance.now());
+      rewindFrame = requestAnimationFrame(holdRewind);
     }
+    model.queueDisturbance(coords.gx, coords.gy, radius, mode);
     if (!model.isClockRunning) {
       schedulePausedRender();
     }
@@ -759,16 +786,10 @@ export function createGrowthController({
         coords.gy,
         radius,
         mode,
+        { timestamp: performance.now() },
       );
     } else {
       model.queueDisturbance(coords.gx, coords.gy, radius, mode);
-    }
-    if (mode === "shockwave") {
-      const now = performance.now();
-      if (now - lastPointerRippleTime >= 90) {
-        lastPointerRippleTime = now;
-        model.triggerRipple(coords.gx, coords.gy, radius);
-      }
     }
     lastCoord = coords;
     if (!model.isClockRunning) {
@@ -787,6 +808,9 @@ export function createGrowthController({
         }
       } catch (_) {}
       pointerModel?.notePointerInteraction?.(false);
+      pointerModel?.endRewind?.();
+      if (rewindFrame !== null) cancelAnimationFrame(rewindFrame);
+      rewindFrame = null;
       pointerModel = null;
       pointerId = null;
       lastCoord = null;
@@ -1031,7 +1055,7 @@ export function createGrowthController({
     const isStandardView =
       channelView === "phenotype" || channelView === "xray";
     if (
-      mode !== "erase" &&
+      shouldSeedDormantBrush(mode) &&
       model.isClockRunning &&
       speed > 0 &&
       isStandardView &&
@@ -1125,6 +1149,16 @@ export function createGrowthController({
     onParameterChange?.("disturbanceMode", event.target.value);
     schedulePausedRender();
     update();
+  });
+
+  listen(elements.growthBrushPattern, "change", (event) => {
+    if (!activeModel()) return;
+    onParameterChange?.("brushPattern", event.target.value);
+    update();
+  });
+  listen(elements.growthPatternScale, "input", (event) => {
+    if (!activeModel()) return;
+    onParameterChange?.("patternScale", Number(event.target.value));
   });
 
   if (elements.growthColorPicker) {
@@ -1282,12 +1316,15 @@ export function createGrowthController({
   listen(elements.canvas, "pointerup", release);
   listen(elements.canvas, "pointercancel", release);
   listen(elements.canvas, "lostpointercapture", release);
+  listen(window, "blur", () => release());
+  listen(document, "visibilitychange", () => { if (document.hidden) release(); });
   return {
     update,
     schedulePausedRender,
     onAudioFrame,
     openGallery,
     dispose: () => {
+      release();
       disposed = true;
       photoRevision++;
       photoRequest?.abort();

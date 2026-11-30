@@ -925,9 +925,9 @@
                   <button
                     class="mini-button growth-brush-btn"
                     type="button"
-                    data-brush="shockwave"
-                    title="Ripple"
-                    aria-label="Ripple"
+                    data-brush="rewind"
+                    title="Rewind · hold to restore earlier growth"
+                    aria-label="Rewind"
                     aria-pressed="false"
                   >
                     <svg
@@ -936,25 +936,9 @@
                       data-icon-source="figma-reference"
                       viewBox="0 0 24 24"
                     >
-                      <g transform="translate(-1400 -266)">
-                        <path
-                          d="M1404 276C1408 272 1416 272 1420 276"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke="currentColor"
-                        ></path>
-                        <path
-                          d="M1407 280C1409 277 1415 277 1417 280"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke="currentColor"
-                        ></path>
-                        <path
-                          d="M1412 284C1412.55 284 1413 283.552 1413 283C1413 282.448 1412.55 282 1412 282C1411.45 282 1411 282.448 1411 283C1411 283.552 1411.45 284 1412 284Z"
-                          fill="currentColor"
-                        ></path>
-                      </g></svg
-                    ><span class="visually-hidden">Ripple</span>
+                      <path d="M9 7L3 12L9 17V7ZM20 7L14 12L20 17V7Z"
+                        stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"></path></svg
+                    ><span class="visually-hidden">Rewind</span>
                   </button>
                   <button
                     class="mini-button growth-brush-btn"
@@ -1059,6 +1043,14 @@
                         aria-label="Brush mode"
                       ></select>
                     </label>
+                    <label class="growth-option-label-select">
+                      <span>Pattern</span>
+                      <select id="growth-brush-pattern" aria-label="Brush pattern"></select>
+                    </label>
+                    <div id="growth-pattern-scale-options" class="growth-option-group" hidden>
+                      <label class="growth-option-label" for="growth-pattern-scale">Pattern Scale</label>
+                      <input id="growth-pattern-scale" type="range" min="1" max="12" step="1" value="4" aria-label="Pattern scale" />
+                    </div>
                     <div class="growth-option-group">
                       <span class="growth-option-label">Size</span>
                       <input

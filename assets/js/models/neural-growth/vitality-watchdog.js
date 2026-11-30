@@ -1,4 +1,5 @@
 import { RECOVERY_POLICY } from "./audio-response.js";
+import { brushCoverage } from "./brush-patterns.js";
 
 export const WATCHDOG_POLICY = Object.freeze({
   warmupSteps: 96,
@@ -55,23 +56,31 @@ export class RecoveryIntentMask {
     this.cells.fill(0);
     this.revision++;
   }
-  edit(x, y, radius, gridSize, erase) {
+  edit(x, y, radius, gridSize, erase, { brushPattern = "soft", patternScale = 4 } = {}) {
     const scale = gridSize / INTENT_SIZE;
     const reach = radius / scale + (erase ? Math.SQRT1_2 : 0);
     let changed = false;
     for (let row = 0; row < INTENT_SIZE; row++)
       for (let col = 0; col < INTENT_SIZE; col++) {
+        const index = row * INTENT_SIZE + col, value = erase ? 255 : 0;
+        if (this.cells[index] === value) continue;
         const dx = col + 0.5 - x / scale,
           dy = row + 0.5 - y / scale;
         const torus = (value) =>
           value - Math.round(value / INTENT_SIZE) * INTENT_SIZE;
         if (Math.hypot(torus(dx), torus(dy)) > reach) continue;
-        const index = row * INTENT_SIZE + col,
-          value = erase ? 255 : 0;
-        if (this.cells[index] !== value) {
-          this.cells[index] = value;
-          changed = true;
+        // This mask has one bit per tile: protect if any painted cell is erased;
+        // release only a fully painted tile so pattern gaps retain protection.
+        let covered = !erase;
+        coverage: for (let py = row * scale; py < (row + 1) * scale; py++) {
+          for (let px = col * scale; px < (col + 1) * scale; px++) {
+            const touches = brushCoverage(px, py, x, y, radius, gridSize, brushPattern, patternScale) >= 0.001;
+            if (touches === erase) { covered = erase; break coverage; }
+          }
         }
+        if (!covered) continue;
+        this.cells[index] = value;
+        changed = true;
       }
     if (changed) this.revision++;
     return changed;

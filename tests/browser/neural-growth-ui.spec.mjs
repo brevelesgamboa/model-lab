@@ -226,6 +226,8 @@ test("growth sections default to Pattern and keep brush settings in the right ra
   for (const key of [
     "brushRadius",
     "disturbanceMode",
+    "brushPattern",
+    "patternScale",
     "dyeColor",
     "barrierOutline",
     "barrierLock",
@@ -242,8 +244,9 @@ test("growth sections default to Pattern and keep brush settings in the right ra
   await expect(page.locator(".neuron-gallery")).toHaveCount(0);
   await page.locator("#brush-settings > summary").click();
   const brush = page.getByLabel("Brush mode", { exact: true });
-  await expect(brush.locator("option")).toHaveCount(10);
-  for (const mode of ["invert", "infuse", "prune", "freeze", "dye"]) {
+  await expect(brush.locator("option")).toHaveCount(9);
+  await expect(brush.locator('option[value="shockwave"], option[value="prune"]')).toHaveCount(0);
+  for (const mode of ["invert", "infuse", "rewind", "freeze", "dye"]) {
     await brush.selectOption(mode);
     await expect(brush).toHaveValue(mode);
     await expect(page.locator('[data-section="geometry"]')).toHaveAttribute(
@@ -1525,7 +1528,7 @@ test("coordinate geometry selector switches modes, updates smart pitch defaults,
   ).toBe(false);
 });
 
-test("interactive brushes support top toolbar, color presets, ripple, freeze/thaw and flow grooming", async ({
+test("interactive brushes support top toolbar, color presets, rewind, freeze/thaw and flow grooming", async ({
   page,
 }) => {
   await selectGrowth(page);
@@ -1563,9 +1566,9 @@ test("interactive brushes support top toolbar, color presets, ripple, freeze/tha
   expect(box).not.toBeNull();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 
-  // Switch to ripple and click
-  const rippleBtn = page.locator('.growth-brush-btn[data-brush="shockwave"]');
-  await rippleBtn.click();
+  // Rewind is safe before any history has been recorded.
+  const rewindBtn = page.locator('.growth-brush-btn[data-brush="rewind"]');
+  await rewindBtn.click();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 
   // Switch to freeze and click/drag
@@ -1621,6 +1624,157 @@ test("interactive brushes support top toolbar, color presets, ripple, freeze/tha
   expect(
     await page.evaluate(() => window.__growthRuntime.getStats().contextLost),
   ).toBe(false);
+});
+
+test("procedural brush patterns match CPU coverage, erase stages and mask/draw flow and rewind", async ({ page }) => {
+  await selectGrowth(page);
+  const result = await page.evaluate(async () => {
+    const r = window.__growthRuntime, gl = r.gl, n = r.size;
+    const { brushCoverage } = await import("/assets/js/models/neural-growth/brush-patterns.js");
+    const read = (target) => {
+      const data = new Uint8Array(target.width * target.height * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.readPixels(0, 0, target.width, target.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      return data;
+    };
+    const fill = (value, resetHistory = true) => r.writeState(new Uint8Array(n * n * 12).fill(value), { resetHistory });
+    const pixel = (data, x, y, group = 0) => Array.from(data.slice((y * 3 * n + group * n + x) * 4, (y * 3 * n + group * n + x) * 4 + 4));
+    const failures = [];
+    for (const [pattern, radius, scale] of [
+      ...["soft", "solid", "ring", "ripples", "dots", "hatch"].map((pattern) => [pattern, 28, 3]),
+      ["dots", 4, 8], ["hatch", 4, 12],
+    ]) {
+      r.clearBarrier();
+      fill(20);
+      r.disturb(0, 0, radius, "freeze", { brushPattern: pattern, patternScale: scale });
+      const mask = read(r.barrier);
+      // Toroidal dab: compare all mask cells to the CPU coverage reference.
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const coverage = brushCoverage(x, y, 0, 0, radius, n, pattern, scale);
+        if (Math.abs(coverage - 0.001) < 1e-5) continue;
+        if (mask[(y * n + x) * 4] !== (coverage >= 0.001 ? 255 : 0)) failures.push([pattern, x, y]);
+      }
+      r.disturb(0, 0, radius, "groom", { brushPattern: pattern, patternScale: scale, lockBarrier: false, strokeAngle: 1 });
+      const orientation = read(r.orientation);
+      r.disturb(0, 0, radius, "erase", { brushPattern: pattern, patternScale: scale });
+      const erased = read(r.state), cleared = read(r.barrier), faded = read(r.orientation);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const coverage = brushCoverage(x, y, 0, 0, radius, n, pattern, scale);
+        const index = (y * n + x) * 4;
+        if (coverage < 0.001) {
+          if (pixel(erased, x, y).some((v) => v !== 20) || faded[index + 2] !== orientation[index + 2]) failures.push([pattern, "outside", x, y]);
+        } else {
+          const expected = Math.round(20 + 107 * coverage);
+          for (let group = 0; group < 3; group++)
+            if (pixel(erased, x, y, group).some((v) => Math.abs(v - expected) > 1)) failures.push([pattern, "state", x, y]);
+          if (cleared[index] !== 0) failures.push([pattern, "barrier", x, y]);
+          if (Math.abs(faded[index + 2] - Math.round(orientation[index + 2] * (1 - coverage))) > 1) failures.push([pattern, "orientation", x, y]);
+        }
+      }
+    }
+    r.clearBarrier();
+    r.disturb(64, 64, 12, "freeze", { brushPattern: "solid" });
+    const beforeFlow = read(r.orientation);
+    r.disturb(64, 64, 10, "groom", { strokeAngle: 0.7, brushPattern: "solid" });
+    const lockedFlow = read(r.orientation);
+    r.disturb(64, 64, 10, "groom", { strokeAngle: 0.7, brushPattern: "solid", lockBarrier: false });
+    const drawFlow = read(r.orientation);
+    fill(40);
+    fill(80, false); r.recordHistory();
+    fill(160, false); r.recordHistory();
+    const maskBefore = read(r.barrier), orientBefore = read(r.orientation);
+    r.beginRewind(1000);
+    const valid = r.validSnapshots;
+    r.disturb(64, 64, 10, "rewind", { brushPattern: "solid", timestamp: 1000 });
+    const lockedState = pixel(read(r.state), 64, 64);
+    r.disturb(64, 64, 10, "rewind", { brushPattern: "solid", timestamp: 1000, lockBarrier: false });
+    const drawState = [0, 1, 2].map((group) => pixel(read(r.state), 64, 64, group));
+    const maskSame = read(r.barrier).every((v, i) => v === maskBefore[i]);
+    const orientSame = read(r.orientation).every((v, i) => v === orientBefore[i]);
+    r.step(4);
+    const pinned = r.validSnapshots === valid;
+    r.endRewind();
+    const error = gl.getError();
+    const at = (data) => data.slice((64 * n + 64) * 4, (64 * n + 64) * 4 + 4);
+    return { failures: failures.slice(0, 10), lockedFlow: Array.from(at(lockedFlow)), beforeFlow: Array.from(at(beforeFlow)), drawFlow: Array.from(at(drawFlow)), lockedState, drawState, maskSame, orientSame, pinned, error };
+  });
+  expect(result.failures).toEqual([]);
+  expect(result.lockedFlow).toEqual(result.beforeFlow);
+  expect(result.drawFlow).not.toEqual(result.beforeFlow);
+  expect(result.lockedState).toEqual([160, 160, 160, 160]);
+  expect(result.drawState).toEqual(Array(3).fill([80, 80, 80, 80]));
+  expect(result.maskSame && result.orientSame && result.pinned).toBe(true);
+  expect(result.error).toBe(0);
+});
+
+test("Rewind holds without pointer movement, pins history, never seeds noise, and preserves pattern controls", async ({ page }) => {
+  await observeVitalityModel(page);
+  await selectGrowth(page);
+  await page.locator('.growth-brush-btn[data-brush="rewind"]').click();
+  if (await page.locator("#brush-settings").getAttribute("open") === null)
+    await page.locator("#brush-settings > summary").click();
+  const pattern = page.getByLabel("Brush pattern", { exact: true });
+  const scale = page.getByLabel("Pattern scale", { exact: true });
+  await expect(pattern.locator("option")).toHaveCount(6);
+  await expect(scale).toBeHidden();
+  for (const value of ["ripples", "dots", "hatch"]) {
+    await pattern.selectOption(value);
+    await expect(scale).toBeVisible();
+  }
+  await scale.fill("6");
+  await pattern.selectOption("solid");
+  await expect(scale).toBeHidden();
+  await page.evaluate(() => {
+    const m = window.__vitalityModel, r = m._runtime, n = r.size;
+    r.writeState(new Uint8Array(n * n * 12).fill(30));
+    for (let value = 40; value <= 100; value += 10) {
+      r.writeState(new Uint8Array(n * n * 12).fill(value), { resetHistory: false });
+      r.recordHistory();
+    }
+    window.__rewindMeta = { valid: r.validSnapshots, epoch: r.historyEpoch };
+    window.__noiseDabs = 0;
+    m.isDormant = () => true;
+    const disturb = r.disturb;
+    r.disturb = function (...args) {
+      if (args[3] === "noise") window.__noiseDabs++;
+      return disturb.apply(this, args);
+    };
+  });
+  const canvas = page.locator("#output-canvas");
+  const box = await canvas.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => window.__growthRuntime.rewindLookback)).toBeGreaterThan(3);
+  expect(await page.evaluate(() => ({ pinned: window.__growthRuntime.historyPinned, valid: window.__growthRuntime.validSnapshots, noise: window.__noiseDabs }))).toEqual({ pinned: true, valid: 8, noise: 0 });
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.__growthRuntime.historyPinned)).toBe(false);
+  expect(await page.evaluate(() => {
+    const r = window.__growthRuntime, n = r.size;
+    return r.readState()[(Math.floor(n / 2) * n + Math.floor(n / 2)) * 12];
+  })).toBeLessThan(90);
+  const epoch = await page.evaluate(() => window.__growthRuntime.historyEpoch);
+  await page.locator("#growth-clear-barrier-btn").click();
+  expect(await page.evaluate(() => window.__growthRuntime.historyEpoch)).toBe(epoch);
+  // The same gesture on a running dormant field must also bypass auto-Noise.
+  await page.locator("#toggle-animation").click();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => window.__growthRuntime.historyPinned)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__growthRuntime.rewindLookback)).toBeGreaterThan(2);
+  expect(await page.evaluate(() => window.__noiseDabs)).toBe(0);
+  await page.mouse.up();
+  await page.locator("#toggle-animation").click();
+  // A running clock with zero growth speed still schedules stationary holds.
+  await page.getByLabel("GROWTH SPEED exact value", { exact: true }).fill("0");
+  const steps = await page.evaluate(() => window.__growthRuntime.steps);
+  await page.locator("#toggle-animation").click();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => window.__growthRuntime.rewindLookback)).toBeGreaterThan(2);
+  await page.mouse.up();
+  await page.locator("#toggle-animation").click();
+  expect(await page.evaluate(() => window.__growthRuntime.steps)).toBe(steps);
+  expect(await page.evaluate(() => window.__growthRuntime.gl.getError())).toBe(0);
 });
 
 test("retired controls are absent while normalized audio sources and LFOs remain available", async ({
@@ -1812,8 +1966,8 @@ test("contextual guidance pills render beneath key controls and tap recovery spr
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
 
-  // Switch to ripple/shockwave
-  await modeSelect.selectOption("shockwave");
+  // Rewind never injects recovery noise on a quiet field.
+  await modeSelect.selectOption("rewind");
   // Tap center on quiet/running field
   await page.mouse.click(cx, cy);
 

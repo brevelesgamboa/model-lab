@@ -1,6 +1,8 @@
 export const GROWTH_BRUSH_KEYS = Object.freeze([
   "brushRadius",
   "disturbanceMode",
+  "brushPattern",
+  "patternScale",
   "dyeColor",
   "barrierOutline",
   "barrierLock",
