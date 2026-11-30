@@ -686,6 +686,49 @@
                     <details><summary>Spore locations &amp; actions</summary><pre data-vitality-field="spores"></pre><pre data-vitality-field="actions"></pre></details>
                     <details><summary>Geometry: base / modulated / applied</summary><pre data-vitality-field="geometry"></pre></details>
                     <details><summary>Display vs. raw · upstream NaN/Inf unavailable</summary><pre data-vitality-field="display"></pre></details>
+                    <details class="growth-audio-debug" data-vitality-audio>
+                      <summary>Audio Test</summary>
+                      <div class="growth-audio-debug__body">
+                        <p data-audio-debug-status>Off · monitor muted by default</p>
+                        <div class="growth-audio-debug__controls">
+                          <label>
+                            <span>Signal</span>
+                            <select data-audio-debug-preset>
+                              <option value="kick-pulse">Kick Pulse</option>
+                              <option value="full-kit">Full Kit Groove</option>
+                              <option value="low-70">Low 70 Hz</option>
+                              <option value="mid-600">Mid 600 Hz</option>
+                              <option value="high-6k">High 6 kHz</option>
+                              <option value="sustained-drone">Sustained Drone</option>
+                              <option value="silence-burst">Silence + Burst</option>
+                            </select>
+                          </label>
+                          <button type="button" class="mini-button" data-audio-debug-toggle>Start Synth</button>
+                        </div>
+                        <div class="growth-audio-debug__controls">
+                          <label class="growth-audio-debug__bpm">
+                            <span>BPM</span>
+                            <input type="range" min="60" max="180" step="1" value="120" data-audio-debug-bpm />
+                            <output data-audio-debug-bpm-out>120 BPM</output>
+                          </label>
+                          <label><input type="checkbox" data-audio-debug-monitor />Monitor speaker</label>
+                        </div>
+                        <div class="growth-audio-debug__controls">
+                          <button type="button" class="mini-button" data-audio-debug-hit="kick">Hit Kick</button>
+                          <button type="button" class="mini-button" data-audio-debug-hit="snare">Hit Snare</button>
+                          <button type="button" class="mini-button" data-audio-debug-hit="hat">Hit Hat</button>
+                        </div>
+                        <dl class="growth-audio-debug__telemetry">
+                          <dt>Source</dt><dd data-audio-debug-field="source">off · idle</dd>
+                          <dt>Low</dt><dd data-audio-debug-field="low">0.000</dd>
+                          <dt>Mid</dt><dd data-audio-debug-field="mid">0.000</dd>
+                          <dt>High</dt><dd data-audio-debug-field="high">0.000</dd>
+                          <dt>Kick</dt><dd data-audio-debug-field="kick">0.000</dd>
+                          <dt>Beat ID</dt><dd data-audio-debug-field="beatId">0</dd>
+                          <dt>Beat Strength</dt><dd data-audio-debug-field="beatStrength">0.000</dd>
+                        </dl>
+                      </div>
+                    </details>
                   </div>
                 </details>
                 <div class="output-stage">
@@ -1793,8 +1836,9 @@ python train_texture_nca.py --target texture.png --out custom.json</code></pre>
                   <h2>Modulation and audio</h2>
                   <p>
                     Use Mod below a parameter to add an oscillator or audio
-                    response. The blue strip adjusts LFO depth; choose Full or
-                    Kick for audio and use + or − to set its direction.
+                    response. The blue strip adjusts LFO depth; choose Low, Mid,
+                    High, or Kick for audio and use + or − to set its
+                    direction.
                   </p>
                   <div class="about-actions">
                     <a href="#lab" class="action-button">Open Lab</a>
@@ -2092,7 +2136,7 @@ python train_texture_nca.py --target texture.png --out custom.json</code></pre>
                   >
                     <option value="waveform" selected>Waveform</option>
                     <option value="spectrum">Spectrum Line</option>
-                    <option value="bass_history">Bass History</option>
+                    <option value="bass_history">Low History</option>
                   </select>
                 </div>
                 <div class="visualizer-control-row">

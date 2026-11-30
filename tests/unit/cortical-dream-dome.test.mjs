@@ -662,7 +662,7 @@ test("Simulated rhythmController kick and bass levels trigger NCA ripples and mo
 
   // Sub-threshold kick does not trigger ripple
   const resLow = model.onAudioFrame(
-    { kick: 0.2, bass: 0.1, activity: 0.1 },
+    { kick: 0.2, low: 0.1, activity: 0.1 },
     1000,
   );
   assert.equal(resLow, false);
@@ -670,7 +670,7 @@ test("Simulated rhythmController kick and bass levels trigger NCA ripples and mo
 
   // Strong kick onset triggers localized ripple / spore disturbance
   const resBeat = model.onAudioFrame(
-    { kick: 0.85, kickOnset: 0.9, bass: 0.8, activity: 0.7 },
+    { kick: 0.85, kickOnset: 0.9, low: 0.8, activity: 0.7 },
     1200,
   );
   assert.equal(resBeat, true);
@@ -682,7 +682,7 @@ test("Simulated rhythmController kick and bass levels trigger NCA ripples and mo
 
   // Debounce: rapid immediate subsequent frame does not spam
   const resSpam = model.onAudioFrame(
-    { kick: 0.85, kickOnset: 0.9, bass: 0.8, activity: 0.7 },
+    { kick: 0.85, kickOnset: 0.9, low: 0.8, activity: 0.7 },
     1250,
   );
   assert.equal(resSpam, false);

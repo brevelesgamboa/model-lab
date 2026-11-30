@@ -1644,11 +1644,22 @@ test("retired controls are absent while normalized audio sources and LFOs remain
   const control = page.locator('[data-parameter="rotation"]');
   await control.locator(".modulation-toggle").click();
   const drawer = control.locator(".modulation-drawer");
-  await drawer.locator('[data-field="audioSource"]').selectOption("audioBass");
+  await drawer.locator('[data-field="audioSource"]').selectOption("audioLow");
   await expect(drawer.locator(".drawer-audio")).toHaveAttribute(
     "data-source",
-    "audioBass",
+    "audioLow",
   );
+  await expect(
+    drawer.locator('[data-field="audioSource"] option').evaluateAll((opts) =>
+      opts.map((opt) => ({ value: opt.value, label: opt.textContent })),
+    ),
+  ).resolves.toEqual([
+    { value: "none", label: "Off" },
+    { value: "audioBeat", label: "Kick" },
+    { value: "audioLow", label: "Low" },
+    { value: "audioMid", label: "Mid" },
+    { value: "audioHigh", label: "High" },
+  ]);
   await drawer.locator('[data-field="audioSource"]').selectOption("audioBeat");
   await drawer.locator('[data-field="audioDepth"]').fill("0.3");
   await drawer.locator('[data-field="enabled"]').check();
@@ -2069,7 +2080,7 @@ test("audio presets preserve bases, existing LFOs, user routes and open drawers"
   await rotation.locator(".modulation-toggle").click();
   await rotation.locator('[data-field="enabled"]').check();
   await rotation.locator('[data-field="depth"]').fill("23");
-  await rotation.locator('[data-field="audioSource"]').selectOption("audioAir");
+  await rotation.locator('[data-field="audioSource"]').selectOption("audioHigh");
   const decay = page.locator('[data-parameter="echoDecay"]');
   await decay.locator(".modulation-toggle").click();
   await decay.locator('[data-field="enabled"]').check();
@@ -2100,7 +2111,7 @@ test("audio presets preserve bases, existing LFOs, user routes and open drawers"
       await import("/assets/js/core/modulation-matrix.js");
     return audioMatrixForModel("neural-growth");
   });
-  expect(routes.rotation).toMatchObject({ source: "audioAir", owner: "user" });
+  expect(routes.rotation).toMatchObject({ source: "audioHigh", owner: "user" });
   expect(routes.palettePhase).toMatchObject({
     source: "audioBeat",
     depth: 0.3,
@@ -2216,15 +2227,15 @@ test("production audio modulation stays fractional and freezes when the clock pa
       onsetTimestamp: -Infinity,
       beatStrength: 0,
       hasSignal: true,
-      bass: 0.123,
-      body: 0.2,
-      air: 0.1,
+      low: 0.123,
+      mid: 0.2,
+      high: 0.1,
       kick: 0,
       activity: 0.2,
     };
     rhythmController.update = () => rhythmController.levels;
     setAudioRoute("neural-growth", "rotation", {
-      source: "audioBass",
+      source: "audioLow",
       depth: 0.1,
     });
   });
@@ -2241,7 +2252,7 @@ test("production audio modulation stays fractional and freezes when the clock pa
       await import("/assets/js/core/rhythm-controller.js");
     rhythmController.levels = {
       ...rhythmController.levels,
-      bass: 0.99,
+      low: 0.99,
       beatId: 1,
       onsetTimestamp: performance.now(),
       beatStrength: 1,
@@ -3733,4 +3744,89 @@ test("photo guide survives checkpoint, grid and restart changes with GPU-only an
   await page.locator("#growth-photo-clear").click();
   await expect(page.locator("#growth-photo-clear")).toBeDisabled();
   await expect(page.locator("#growth-photo-status")).toContainText("Photo cleared");
+});
+
+test("Neural Growth Diagnostics HUD Audio Test synthesizes low/mid/high/kick bands, stays silent by default, and cleans up on hide", async ({
+  page,
+}) => {
+  await page.goto("/?growthDebug=1");
+  await selectGrowth(page);
+  const hud = page.locator("#growth-vitality-diagnostics");
+  await expect(hud).toBeVisible();
+
+  const audioSection = hud.locator("[data-vitality-audio]");
+  await expect(audioSection).not.toHaveAttribute("open", "");
+  await audioSection.locator("summary").click();
+  await expect(audioSection).toHaveAttribute("open", "");
+
+  const preset = audioSection.locator("[data-audio-debug-preset]");
+  const toggle = audioSection.locator("[data-audio-debug-toggle]");
+  const bpm = audioSection.locator("[data-audio-debug-bpm]");
+  const bpmOut = audioSection.locator("[data-audio-debug-bpm-out]");
+  const monitor = audioSection.locator("[data-audio-debug-monitor]");
+  const sourceField = audioSection.locator('[data-audio-debug-field="source"]');
+  const lowField = audioSection.locator('[data-audio-debug-field="low"]');
+  const midField = audioSection.locator('[data-audio-debug-field="mid"]');
+  const highField = audioSection.locator('[data-audio-debug-field="high"]');
+  const beatIdField = audioSection.locator('[data-audio-debug-field="beatId"]');
+
+  await expect(monitor).not.toBeChecked();
+  await expect(toggle).toHaveText("Start Synth");
+  await expect(sourceField).toHaveText("off · idle");
+  await expect(preset.locator("option")).toHaveCount(7);
+
+  // Start Low 70 Hz tone and confirm Low band dominates while speaker monitoring stays off.
+  await preset.selectOption("low-70");
+  await toggle.click();
+  await expect(toggle).toHaveText("Stop Synth");
+  await expect(page.locator("#toggle-audio-input")).toHaveText("Audio: On");
+  await expect(sourceField).toHaveText("debug-synth · active");
+  await expect(monitor).not.toBeChecked();
+  await expect
+    .poll(async () => Number(await lowField.textContent()))
+    .toBeGreaterThan(0.25);
+  expect(Number(await midField.textContent())).toBeLessThan(0.15);
+  expect(Number(await highField.textContent())).toBeLessThan(0.15);
+
+  // Switch preset to Mid 600 Hz and verify Mid band takes over.
+  await preset.selectOption("mid-600");
+  await expect
+    .poll(async () => Number(await midField.textContent()))
+    .toBeGreaterThan(0.25);
+
+  // Switch preset to High 6 kHz and verify High band takes over.
+  await preset.selectOption("high-6k");
+  await expect
+    .poll(async () => Number(await highField.textContent()))
+    .toBeGreaterThan(0.25);
+
+  // Switch to Kick Pulse, adjust BPM slider, and confirm beat detection increments beatId.
+  await preset.selectOption("kick-pulse");
+  await bpm.fill("150");
+  await expect(bpmOut).toHaveText("150 BPM");
+  await expect
+    .poll(async () => Number(await beatIdField.textContent()))
+    .toBeGreaterThanOrEqual(1);
+
+  // Stop Synth cleanly returns rhythmController to idle/off.
+  await toggle.click();
+  await expect(toggle).toHaveText("Start Synth");
+  await expect(sourceField).toHaveText("off · idle");
+  await expect(page.locator("#toggle-audio-input")).toHaveText("Audio: Off");
+
+  // One-shot trigger wakes debug-synth and stops cleanly when HUD hides via 'D'.
+  await audioSection.locator('[data-audio-debug-hit="kick"]').click();
+  await expect(sourceField).toHaveText("debug-synth · active");
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("d");
+  await expect(hud).toBeHidden();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { rhythmController } =
+          await import("/assets/js/core/rhythm-controller.js");
+        return `${rhythmController.sourceType}:${rhythmController.status}`;
+      }),
+    )
+    .toBe("off:idle");
 });

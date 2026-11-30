@@ -4,13 +4,17 @@ import { applyParameterBoundary } from "./lfo.js";
 export const MODULATION_SOURCES = Object.freeze(
   [
     { value: "none", label: "Off", level: null },
-    { value: "audioBass", label: "Bass", level: "bass" },
-    { value: "audioBody", label: "Body", level: "body" },
-    { value: "audioAir", label: "Air", level: "air" },
     { value: "audioBeat", label: "Kick", level: "kick" },
-    { value: "audioActivity", label: "Energy", level: "activity" },
+    { value: "audioLow", label: "Low", level: "low" },
+    { value: "audioMid", label: "Mid", level: "mid" },
+    { value: "audioHigh", label: "High", level: "high" },
   ].map(Object.freeze),
 );
+const SOURCE_MIGRATIONS = Object.freeze({
+  audioBass: "audioLow",
+  audioBody: "audioMid",
+  audioAir: "audioHigh",
+});
 const VALID_SOURCES = new Set([
   ...MODULATION_SOURCES.map(({ value }) => value),
   "bass",
@@ -19,6 +23,13 @@ const VALID_SOURCES = new Set([
 const DEFAULT_DEPTH = 0.25;
 const modulationMatrixState = new Map();
 const routeId = (modelId, key) => `${modelId}:${key}`;
+
+export function normalizeAudioSource(source) {
+  if (typeof source !== "string") return "none";
+  if (source === "audioActivity" || source === "activity") return "none";
+  const mapped = SOURCE_MIGRATIONS[source] || source;
+  return VALID_SOURCES.has(mapped) ? mapped : "none";
+}
 
 function sanitizeAudioRoute(route) {
   const depth = route?.depth;
@@ -29,7 +40,7 @@ function sanitizeAudioRoute(route) {
       : NaN;
   const owner = route?.owner === "preset" ? "preset" : "user";
   return {
-    source: VALID_SOURCES.has(route?.source) ? route.source : "none",
+    source: normalizeAudioSource(route?.source),
     depth: Number.isFinite(numeric) ? clamp(numeric, -1, 1) : DEFAULT_DEPTH,
     owner,
     ...(owner === "preset" && route?.ceiling === 0.7 ? { ceiling: 0.7 } : {}),
@@ -56,9 +67,13 @@ export function restoreAudioMatrix(modelId, matrix, parameterKeys = []) {
   for (const key of modulationMatrixState.keys())
     if (key.startsWith(`${modelId}:`)) modulationMatrixState.delete(key);
   const allowed = new Set(parameterKeys);
-  for (const [key, route] of Object.entries(matrix || {}))
-    if (allowed.has(key) && VALID_SOURCES.has(route?.source))
-      setAudioRoute(modelId, key, route);
+  for (const [key, route] of Object.entries(matrix || {})) {
+    const rawSource = route?.source;
+    if (rawSource === "audioActivity" || rawSource === "activity") continue;
+    const migrated = SOURCE_MIGRATIONS[rawSource] || rawSource;
+    if (allowed.has(key) && VALID_SOURCES.has(migrated))
+      setAudioRoute(modelId, key, { ...route, source: migrated });
+  }
 }
 export function hasActiveAudioRoute(modelId) {
   const prefix = `${modelId}:`;
@@ -70,18 +85,23 @@ export function hasActiveAudioRoute(modelId) {
 }
 export function getModulationLevel(source, levels) {
   if (!levels) return 0;
-  const key = MODULATION_SOURCES.find(({ value }) => value === source)?.level;
-  return clamp(
-    Number(
-      source === "bass"
-        ? (levels.music ?? levels.bass)
-        : source === "kick"
-          ? levels.kick
-          : levels[key],
-    ) || 0,
-    0,
-    1,
-  );
+  const normalized = normalizeAudioSource(source);
+  if (normalized === "bass") {
+    return clamp(Number(levels.music ?? levels.low ?? levels.bass) || 0, 0, 1);
+  }
+  if (normalized === "kick") {
+    return clamp(Number(levels.kick) || 0, 0, 1);
+  }
+  const key = MODULATION_SOURCES.find(({ value }) => value === normalized)?.level;
+  const fallback =
+    key === "low"
+      ? levels.bass
+      : key === "mid"
+        ? levels.body
+        : key === "high"
+          ? levels.air
+          : undefined;
+  return clamp(Number(levels[key] ?? fallback) || 0, 0, 1);
 }
 export function audioModulationDelta(definition, route, levels) {
   const config = sanitizeAudioRoute(route);

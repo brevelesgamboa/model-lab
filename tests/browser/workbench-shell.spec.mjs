@@ -171,7 +171,7 @@ test("the compact drawer controls direction, phase and logarithmic rate without 
   await drawer
     .getByLabel("COORDINATE SCALE LFO depth percent", { exact: true })
     .fill("20");
-  await drawer.locator('[data-field="audioSource"]').selectOption("audioBass");
+  await drawer.locator('[data-field="audioSource"]').selectOption("audioLow");
   await drawer.locator('[data-field="audioSource"]').selectOption("audioBeat");
   await drawer
     .getByLabel("COORDINATE SCALE audio modulation depth", { exact: true })
@@ -339,7 +339,11 @@ test("global detector settings synchronize across drawers independently of signe
   await expect(
     second.getByLabel("ITERATION ROTATION global kick gate", { exact: true }),
   ).toHaveValue("0.08");
-  await first.locator('[data-field="audioSource"]').selectOption("audioBass");
+  const sourceOptions = await first
+    .locator('[data-field="audioSource"] option')
+    .allTextContents();
+  expect(sourceOptions).toEqual(["Off", "Kick", "Low", "Mid", "High"]);
+  await first.locator('[data-field="audioSource"]').selectOption("audioLow");
   await first
     .getByLabel("COORDINATE SCALE audio modulation depth", { exact: true })
     .fill("0.8");
@@ -366,13 +370,13 @@ test("global detector settings synchronize across drawers independently of signe
     gain: 1.7,
     offset: 0.1,
     gate: 0.08,
-    route: { source: "audioBass", depth: -0.8, owner: "user" },
+    route: { source: "audioLow", depth: -0.8, owner: "user" },
   });
   await page.locator("#model-select").selectOption("fractal-functions");
   await page.locator("#model-select").selectOption("folded-fractal");
   await expect(first.locator(".drawer-audio")).toHaveAttribute(
     "data-source",
-    "audioBass",
+    "audioLow",
   );
   await expect(
     first.getByLabel("COORDINATE SCALE audio modulation depth", {

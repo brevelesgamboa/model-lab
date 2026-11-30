@@ -6,6 +6,7 @@ import {
 import { renderModelTechnicalInfo } from "./controls-controller.js";
 import { PATTERNS } from "../models/neural-growth/patterns.js";
 import { createGrowthVitalityHud } from "../ui/growth-vitality-hud.js";
+import { rhythmController } from "../core/rhythm-controller.js";
 import { drawPhotoCover } from "../models/neural-growth/photo-guide.js";
 import {
   licenseGroup,
@@ -134,8 +135,12 @@ export function createGrowthController({
     getView() === "lab" && getModel()?.id === "neural-growth"
       ? getModel()
       : null;
-  const vitalityHud = createGrowthVitalityHud({ panel: elements.growthDiagnostics,
-    getModel: activeModel, render: () => render({ forceAnalysis: true }) });
+  const vitalityHud = createGrowthVitalityHud({
+    panel: elements.growthDiagnostics,
+    getModel: activeModel,
+    render: () => render({ forceAnalysis: true }),
+    rhythmController,
+  });
 
   // Gallery state
   const favorites = new Set(loadStorageJson(FAVORITES_KEY, []));

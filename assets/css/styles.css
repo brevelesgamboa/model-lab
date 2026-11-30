@@ -3574,6 +3574,15 @@ input[type="range"]::-moz-range-progress {
 .growth-vitality-hud__actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .growth-vitality-hud__actions label { display: flex; gap: 4px; align-items: center; }
 .growth-vitality-hud__body > details { border-top: 1px solid var(--border-subtle); margin-top: 8px; padding-top: 5px; }
+.growth-audio-debug__body { display: grid; gap: 6px; padding-top: 6px; }
+.growth-audio-debug__body p { margin: 0; color: var(--text-secondary); }
+.growth-audio-debug__controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.growth-audio-debug__controls label { display: flex; gap: 4px; align-items: center; }
+.growth-audio-debug__bpm { flex: 1 1 auto; }
+.growth-audio-debug__bpm input { width: 96px; }
+.growth-audio-debug__telemetry { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 2px 0 0; }
+.growth-audio-debug__telemetry dt { margin: 0; }
+.growth-audio-debug__telemetry dd { text-align: right; }
 
 .growth-photo-tools {
   display: grid;

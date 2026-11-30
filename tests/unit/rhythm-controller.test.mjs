@@ -57,7 +57,10 @@ function createMockAudio(sampleRate = 48000, fftSize = 2048) {
 test("initial levels are zero and inactive", () => {
   const controller = new RhythmController();
   const levels = controller.getLevels();
-  assert.equal(levels.bass, 0);
+  assert.equal(controller.sourceType, "off");
+  assert.equal(levels.low, 0);
+  assert.equal(levels.mid, 0);
+  assert.equal(levels.high, 0);
   assert.equal(levels.kick, 0);
   assert.equal(levels.kickOnset, 0);
   assert.equal(levels.activity, 0);
@@ -78,13 +81,15 @@ test("complete silence rejects signal and returns silent levels without auto-gai
   mock.setSilence();
   const levels = controller.update(100);
   assert.equal(levels.hasSignal, false);
-  assert.equal(levels.bass, 0);
+  assert.equal(levels.low, 0);
+  assert.equal(levels.mid, 0);
+  assert.equal(levels.high, 0);
   assert.equal(levels.kick, 0);
   assert.equal(levels.kickOnset, 0);
   assert.equal(levels.activity, 0);
 });
 
-test("sustained ambient drone preserves bass level without decaying to zero", () => {
+test("sustained ambient drone preserves low level without decaying to zero", () => {
   const controller = new RhythmController();
   const mock = createMockAudio();
   controller.context = mock.context;
@@ -107,8 +112,8 @@ test("sustained ambient drone preserves bass level without decaying to zero", ()
 
   assert.ok(levels.hasSignal, "Ambient drone should register as active signal");
   assert.ok(
-    levels.bass > 0.35,
-    `Ambient bass level (${levels.bass}) should remain elevated, not adapted out`,
+    levels.low > 0.35,
+    `Ambient low level (${levels.low}) should remain elevated, not adapted out`,
   );
   assert.ok(
     levels.kickOnset < 0.1,
@@ -231,10 +236,10 @@ test("quiet audio is boosted by auto-gain within safe limits", () => {
     "Quiet audio above noise floor should register as signal",
   );
   assert.ok(
-    levels.bass > 0.15,
-    `Quiet audio should be scaled up to audible level, got bass = ${levels.bass}`,
+    levels.low > 0.15,
+    `Quiet audio should be scaled up to audible level, got low = ${levels.low}`,
   );
-  assert.ok(levels.bass <= 1.0, "Quiet audio should not exceed unit clamp");
+  assert.ok(levels.low <= 1.0, "Quiet audio should not exceed unit clamp");
 });
 
 test("fallback to frequencyData if floatFrequencyData is missing", () => {
@@ -249,7 +254,7 @@ test("fallback to frequencyData if floatFrequencyData is missing", () => {
   mock.setTone(60, -15);
   const levels = controller.update(100);
   assert.ok(levels.hasSignal);
-  assert.ok(levels.bass > 0);
+  assert.ok(levels.low > 0);
 });
 
 function configuredController() {
@@ -291,7 +296,7 @@ test("gain cannot change raw-domain onset detection or replay a held tone", () =
   high.mock.setTone(55, -24);
   const lo = low.controller.update(100),
     hi = high.controller.update(100);
-  assert.ok(hi.bass > lo.bass);
+  assert.ok(hi.low > lo.low);
   assert.equal(hi.beatId, lo.beatId);
   assert.equal(hi.beatStrength, lo.beatStrength);
   const bytes = high.controller.frequencyData,
@@ -339,7 +344,7 @@ test("float waveform gating preserves quiet bands, rejects DC and reuses both wa
   mock.setTone(4000, -35);
   for (let t = 0; t <= 1000; t += 16) controller.update(t);
   assert.equal(controller.getLevels().hasSignal, true);
-  assert.ok(controller.getLevels().air > controller.getLevels().body);
+  assert.ok(controller.getLevels().high > controller.getLevels().mid);
   const floats = controller.floatTimeDomainData,
     bytes = controller.getTimeDomainData();
   amplitude = 0;
@@ -367,22 +372,22 @@ test("silence, suspended contexts and hidden-tab gaps decay stale envelopes with
   assert.equal(resumed.beatId, 1);
   mock.setSilence();
   for (let t = 5016; t < 15000; t += 16) controller.update(t);
-  assert.ok(controller.getLevels().bass < 1e-6);
+  assert.ok(controller.getLevels().low < 1e-6);
   assert.ok(controller.getLevels().activity < 0.002);
 });
 
 test("band envelopes use their individual attack/release constants and activity releases slowly", () => {
   for (const [key, frequency, attack, release] of [
-    ["bass", 70, 0.05, 0.35],
-    ["body", 500, 0.08, 0.45],
-    ["air", 4000, 0.025, 0.2],
+    ["low", 70, 0.05, 0.35],
+    ["mid", 500, 0.08, 0.45],
+    ["high", 4000, 0.025, 0.2],
   ]) {
     const { controller, mock } = configuredController();
     mock.setSilence();
     controller.update(0);
     mock.setTone(frequency, -20);
     const hit = controller.update(50);
-    const limits = { bass: [28, 160], body: [160, 2000], air: [2000, 12000] };
+    const limits = { low: [28, 160], mid: [160, 2000], high: [2000, 12000] };
     const raw = controller.linearBandRMS(...limits[key]);
     const floor = Math.min(0.0002, raw * 0.1);
     const gain = Math.min(
@@ -404,4 +409,102 @@ test("band envelopes use their individual attack/release constants and activity 
       Math.abs(quiet.activity - hit.activity * Math.exp(-0.05 / 1.5)) < 1e-10,
     );
   }
+});
+
+test("connectNodeSource connects debug-synth node graphs, enforces session tokens, and cleans up on stop", async () => {
+  const controller = new RhythmController();
+  let cleanedUp = 0;
+  let resumeCalls = 0;
+  const mockAnalyser = {
+    fftSize: 2048,
+    frequencyBinCount: 1024,
+    minDecibels: -90,
+    maxDecibels: -10,
+    smoothingTimeConstant: 0.15,
+    connectedTo: [],
+    connect(dest) {
+      this.connectedTo.push(dest);
+      return dest;
+    },
+    disconnect() {},
+  };
+  const makeGain = () => ({
+    gain: { value: 1 },
+    connectedTo: [],
+    disconnected: false,
+    connect(dest) {
+      this.connectedTo.push(dest);
+      return dest;
+    },
+    disconnect() {
+      this.disconnected = true;
+    },
+  });
+  controller.context = {
+    sampleRate: 48000,
+    state: "running",
+    destination: { kind: "dest" },
+    resume: async () => {
+      resumeCalls += 1;
+    },
+    createAnalyser: () => mockAnalyser,
+    createGain: makeGain,
+  };
+
+  const outputNode = {
+    connectedTo: [],
+    disconnected: false,
+    connect(dest) {
+      this.connectedTo.push(dest);
+      return dest;
+    },
+    disconnect() {
+      this.disconnected = true;
+    },
+  };
+
+  const ok = await controller.connectNodeSource(
+    () => ({
+      outputNode,
+      cleanup: () => {
+        cleanedUp += 1;
+      },
+    }),
+    { sourceType: "debug-synth" },
+  );
+  assert.equal(ok, true);
+  assert.equal(resumeCalls, 0);
+  assert.equal(controller.status, "active");
+  assert.equal(controller.sourceType, "debug-synth");
+  assert.ok(outputNode.connectedTo.includes(mockAnalyser));
+  assert.equal(cleanedUp, 0);
+
+  controller.stop();
+  assert.equal(cleanedUp, 1);
+  assert.equal(controller.status, "idle");
+  assert.equal(controller.sourceType, "off");
+  assert.equal(outputNode.disconnected, true);
+
+  // Stale session token cancels cleanly if stop() fires while resuming.
+  let resolveResume;
+  const suspendedContext = {
+    sampleRate: 48000,
+    state: "suspended",
+    destination: { kind: "dest" },
+    resume: () =>
+      new Promise((resolve) => {
+        resolveResume = resolve;
+      }),
+    createAnalyser: () => mockAnalyser,
+    createGain: makeGain,
+  };
+  controller.context = suspendedContext;
+  const pending = controller.connectNodeSource(() => ({ outputNode }), {
+    sourceType: "debug-synth",
+  });
+  controller.stop();
+  suspendedContext.state = "running";
+  resolveResume();
+  assert.equal(await pending, false);
+  assert.equal(controller.status, "idle");
 });

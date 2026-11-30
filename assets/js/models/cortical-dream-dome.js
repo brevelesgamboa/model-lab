@@ -350,7 +350,7 @@ export class CorticalDreamDomeModel {
     const safeDt = Math.max(0.001, Math.min(0.1, Number(dt) || 0.016));
     this.driftPhase = (this.driftPhase || 0) + safeDt;
     const bass = levels
-      ? Math.min(1, Math.max(0, Number(levels.bass) || 0))
+      ? Math.min(1, Math.max(0, Number(levels.low ?? levels.bass) || 0))
       : (this.audioBass || 0);
     const boost = 1.0 + 0.45 * bass;
 
@@ -403,7 +403,7 @@ export class CorticalDreamDomeModel {
     );
     this.lastAudioTimestamp = now;
     const alpha = Math.min(1.0, dt * 7.0);
-    const targetBass = Number(levels.bass) || 0;
+    const targetBass = Number(levels.low ?? levels.bass) || 0;
     const targetActivity = Number(levels.activity) || 0;
     this.audioBass =
       (this.audioBass || 0) + (targetBass - (this.audioBass || 0)) * alpha;

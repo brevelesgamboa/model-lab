@@ -49,7 +49,7 @@ function createMockRhythm(status = "active", hasSignal = true) {
     getFrequencyData: () => (status === "active" ? frequencyData : null),
     getTimeDomainData: () => (status === "active" ? timeDomainData : null),
     getLevels: () => ({
-      bass: hasSignal ? 0.8 : 0,
+      low: hasSignal ? 0.8 : 0,
       kick: hasSignal ? 0.9 : 0,
       kickOnset: hasSignal ? 0.7 : 0,
       activity: hasSignal ? 0.6 : 0,

@@ -37,7 +37,7 @@ test("route-only Kick preset preserves user routes, explicit Off, base parameter
   const base = { echoDecay: 0.9, rotation: 110 };
   const lfo = { rotation: { enabled: true, depth: 0.7 } };
   const before = JSON.stringify({ base, lfo });
-  setAudioRoute(id, "echoDrift", { source: "audioAir", depth: -0.2 });
+  setAudioRoute(id, "echoDrift", { source: "audioHigh", depth: -0.2 });
   setAudioRoute(id, "palettePhase", { source: "none", depth: 0.25 });
   applyAudioPreset(id, "kick", keys);
   assert.equal(audioMatrixForModel(id).palettePhase.source, "none");
@@ -46,20 +46,20 @@ test("route-only Kick preset preserves user routes, explicit Off, base parameter
 
   // Editing a preset route explicitly transfers ownership, including Off.
   setAudioRoute(id, "echoDecay", {
-    source: "audioBody",
+    source: "audioMid",
     depth: 0.1,
     owner: "user",
   });
   // Retired or unknown preset names resolve to Off without removing user routes.
   applyAudioPreset(id, "kick-spore", keys);
-  assert.equal(audioMatrixForModel(id).echoDecay.source, "audioBody");
+  assert.equal(audioMatrixForModel(id).echoDecay.source, "audioMid");
   assert.equal(audioMatrixForModel(id).echoDecay.owner, "user");
 
   // Re-apply Kick after clearing echoDecay so preset ceiling behavior is exercised.
   restoreAudioMatrix(
     id,
     {
-      echoDrift: { source: "audioAir", depth: -0.2 },
+      echoDrift: { source: "audioHigh", depth: -0.2 },
       palettePhase: { source: "audioBeat", depth: 0.3, owner: "user" },
     },
     keys,

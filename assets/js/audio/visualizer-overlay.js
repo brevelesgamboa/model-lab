@@ -473,7 +473,10 @@ export class AudioVisualizerOverlay {
     const bassVal = levels
       ? Math.max(
           0,
-          Math.min(1.0, (levels.kick * 0.7 + levels.bass * 0.3) * 1.35),
+          Math.min(
+            1.0,
+            (levels.kick * 0.7 + (levels.low ?? levels.bass ?? 0) * 0.3) * 1.35,
+          ),
         )
       : 0;
 

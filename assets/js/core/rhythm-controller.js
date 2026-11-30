@@ -1,7 +1,7 @@
 const SILENT_LEVELS = Object.freeze({
-  bass: 0,
-  body: 0,
-  air: 0,
+  low: 0,
+  mid: 0,
+  high: 0,
   music: 0,
   beatId: 0,
   generation: 0,
@@ -15,9 +15,9 @@ const SILENT_LEVELS = Object.freeze({
 });
 
 const BAND_TIMES = {
-  bass: [0.05, 0.35],
-  body: [0.08, 0.45],
-  air: [0.025, 0.2],
+  low: [0.05, 0.35],
+  mid: [0.08, 0.45],
+  high: [0.025, 0.2],
 };
 const MIN_WAVE_POWER = 1e-8;
 const MAX_AUTO_GAIN = 12;
@@ -35,13 +35,16 @@ export class RhythmController {
     this.mediaElement = null;
     this.stream = null;
     this.captureStream = null;
+    this.sourceType = "off";
+    this.sessionToken = 0;
+    this.sourceCleanup = null;
     this.frequencyData = null;
     this.floatFrequencyData = null;
     this.timeDomainData = null;
     this.floatTimeDomainData = null;
     this.beatId = 0;
     this.generation = 0;
-    this.bandPeaks = { bass: 0.08, body: 0.08, air: 0.08 };
+    this.bandPeaks = { low: 0.08, mid: 0.08, high: 0.08 };
     this.previousKickLog = 0;
     this.onsetTimestamp = -Infinity;
     this.beatStrength = 0;
@@ -175,13 +178,24 @@ export class RhythmController {
     return analyser;
   }
 
-  async connectMediaStream(stream, captureStream = stream) {
+  async connectMediaStream(
+    stream,
+    captureStream = stream,
+    sourceType = "mic",
+    token = null,
+  ) {
     if (!stream?.getAudioTracks?.().length)
       throw new Error("A shared audio track is required.");
+    const activeToken = token ?? ++this.sessionToken;
     this.disconnectSource();
 
     const context = this.ensureContext();
     if (context.state === "suspended") await context.resume();
+    if (activeToken !== this.sessionToken || context.state === "closed") {
+      captureStream?.getTracks?.().forEach((track) => track.stop());
+      stream?.getTracks?.().forEach((track) => track.stop());
+      return false;
+    }
 
     const analyser = this.configureAnalyser(context);
     const source = context.createMediaStreamSource(stream);
@@ -206,6 +220,10 @@ export class RhythmController {
         `The browser blocked the hidden audio stream: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+    if (activeToken !== this.sessionToken) {
+      this.disconnectSource();
+      return false;
+    }
 
     for (const track of captureStream.getTracks()) {
       track.addEventListener(
@@ -217,18 +235,78 @@ export class RhythmController {
       );
     }
 
+    this.sourceType = sourceType;
+    this.resetAnalysis();
+    this.setStatus("active");
+    return true;
+  }
+
+  async connectNodeSource(buildGraph, { sourceType = "debug-synth" } = {}) {
+    if (typeof buildGraph !== "function") {
+      throw new TypeError("A node graph builder function is required.");
+    }
+    const token = ++this.sessionToken;
+    this.disconnectSource();
+
+    const context = this.ensureContext();
+    await this.resumeContext();
+    if (token !== this.sessionToken || context.state === "closed") {
+      return false;
+    }
+    if (context.state !== "running") {
+      throw new Error("AudioContext remained suspended; interact to unlock.");
+    }
+
+    const analyser = this.configureAnalyser(context);
+    const mutedGain = context.createGain();
+    mutedGain.gain.value = 0;
+
+    let graph = null;
+    try {
+      graph = buildGraph(context, analyser);
+      if (!graph?.outputNode) {
+        throw new Error("Node graph builder must return an outputNode.");
+      }
+      if (token !== this.sessionToken) {
+        graph.cleanup?.();
+        this.disconnectSource();
+        return false;
+      }
+      graph.outputNode.connect(analyser);
+      analyser.connect(mutedGain);
+      mutedGain.connect(context.destination);
+    } catch (error) {
+      try {
+        graph?.cleanup?.();
+      } catch {
+        /* cleanup guard */
+      }
+      this.disconnectSource();
+      throw error;
+    }
+
+    this.source = graph.outputNode;
+    this.mutedGain = mutedGain;
+    this.sourceCleanup =
+      typeof graph.cleanup === "function" ? graph.cleanup : null;
+    this.sourceType = sourceType;
     this.resetAnalysis();
     this.setStatus("active");
     return true;
   }
 
   async startSystemAudio() {
+    const token = ++this.sessionToken;
     this.setStatus("requesting");
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: true,
       });
+      if (token !== this.sessionToken) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
       if (!stream.getAudioTracks().length) {
         stream.getTracks().forEach((track) => track.stop());
         throw new Error(
@@ -237,15 +315,15 @@ export class RhythmController {
       }
       // Keep the required display track enabled so browsers continue pulling the
       // shared stream. The track is never rendered or attached to a video element.
-      await this.connectMediaStream(stream);
-      return true;
+      return await this.connectMediaStream(stream, stream, "display", token);
     } catch (error) {
-      this.setStatus("denied", error);
+      if (token === this.sessionToken) this.setStatus("denied", error);
       throw error;
     }
   }
 
   async startMicrophone() {
+    const token = ++this.sessionToken;
     this.setStatus("requesting");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -255,15 +333,26 @@ export class RhythmController {
           autoGainControl: false,
         },
       });
-      await this.connectMediaStream(stream);
-      return true;
+      if (token !== this.sessionToken) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
+      return await this.connectMediaStream(stream, stream, "mic", token);
     } catch (error) {
-      this.setStatus("denied", error);
+      if (token === this.sessionToken) this.setStatus("denied", error);
       throw error;
     }
   }
 
   disconnectSource() {
+    const cleanup = this.sourceCleanup;
+    this.sourceCleanup = null;
+    this.sourceType = "off";
+    try {
+      cleanup?.();
+    } catch (error) {
+      console.warn("Audio source cleanup failed.", error);
+    }
     try {
       this.source?.disconnect();
     } catch {
@@ -304,9 +393,10 @@ export class RhythmController {
   }
 
   stop() {
+    this.sessionToken += 1;
     this.disconnectSource();
     if (this.context && this.context.state !== "closed") {
-      void this.context.close().catch(() => {});
+      Promise.resolve(this.context.close?.()).catch(() => {});
     }
     this.context = null;
     this.setStatus("idle");
@@ -314,7 +404,7 @@ export class RhythmController {
 
   resetAnalysis() {
     this.generation += 1;
-    this.bandPeaks = { bass: 0.08, body: 0.08, air: 0.08 };
+    this.bandPeaks = { low: 0.08, mid: 0.08, high: 0.08 };
     this.previousKickLog = 0;
     this.onsetTimestamp = -Infinity;
     this.beatStrength = 0;
@@ -400,7 +490,7 @@ export class RhythmController {
         this.error = error;
       });
     }
-    const raw = { bass: 0, body: 0, air: 0 };
+    const raw = { low: 0, mid: 0, high: 0 };
     let wavePower = 0;
     let kickEnergy = 0;
     if (active) {
@@ -408,9 +498,9 @@ export class RhythmController {
         this.analyser.getByteFrequencyData(this.frequencyData);
       if (this.floatFrequencyData)
         this.analyser.getFloatFrequencyData(this.floatFrequencyData);
-      raw.bass = this.linearBandRMS(28, 160);
-      raw.body = this.linearBandRMS(160, 2000);
-      raw.air = this.linearBandRMS(2000, 12000);
+      raw.low = this.linearBandRMS(28, 160);
+      raw.mid = this.linearBandRMS(160, 2000);
+      raw.high = this.linearBandRMS(2000, 12000);
       kickEnergy = this.linearBandRMS(45, 130);
       if (this.analyser.getFloatTimeDomainData) {
         if (this.floatTimeDomainData?.length !== this.analyser.fftSize)
@@ -425,7 +515,7 @@ export class RhythmController {
         wavePower /= this.floatTimeDomainData.length;
       } else {
         // Compatibility for older analysers without float waveform support.
-        wavePower = raw.bass ** 2 + raw.body ** 2 + raw.air ** 2;
+        wavePower = raw.low ** 2 + raw.mid ** 2 + raw.high ** 2;
       }
     }
     const hasSignal = Boolean(active && wavePower > MIN_WAVE_POWER);
@@ -451,8 +541,8 @@ export class RhythmController {
         smooth(this.levels[key] || 0, target, attack, release),
       );
     }
-    this.runningPeak = this.bandPeaks.bass;
-    this.runningFloor = hasSignal ? Math.min(0.0002, raw.bass * 0.1) : 0;
+    this.runningPeak = this.bandPeaks.low;
+    this.runningFloor = hasSignal ? Math.min(0.0002, raw.low * 0.1) : 0;
     // Detect raw positive log flux BEFORE normalization or user gain. A held tone
     // cannot re-trigger as automatic gain recovers, or when the gain slider moves.
     const kickLog = hasSignal ? Math.log1p(kickEnergy * 40) : 0;
@@ -486,7 +576,7 @@ export class RhythmController {
       this.beatStrength = 0;
     }
     const music = clampUnit(
-      bands.bass * 0.78 + bands.body * 0.18 + bands.air * 0.04,
+      bands.low * 0.78 + bands.mid * 0.18 + bands.high * 0.04,
     );
     this.activityEnvelope = smooth(
       this.activityEnvelope,
@@ -494,7 +584,7 @@ export class RhythmController {
       0.25,
       1.5,
     );
-    this.bassPhase = (this.bassPhase + bands.bass * elapsed) % 4096;
+    this.bassPhase = (this.bassPhase + bands.low * elapsed) % 4096;
     this.levels = Object.freeze({
       ...bands,
       music,

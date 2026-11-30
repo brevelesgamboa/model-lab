@@ -6,23 +6,40 @@ import {
   getAudioRoute,
   applyAudioModulation,
   setAudioRoute,
+  normalizeAudioSource,
   MODULATION_SOURCES,
   getModulationLevel,
 } from "../../assets/js/core/modulation-matrix.js";
 
-test("restoring retired Inception routes disables them while preserving Full/Kick routing", () => {
+test("restoring retired Inception and Energy routes disables them while migrating legacy bands", () => {
   const model = "neural-growth";
   restoreAudioMatrix(
     model,
     {
       rotation: { source: "inception", depth: 0.8 },
+      echoDecay: { source: "audioActivity", depth: 0.5 },
+      echoDrift: { source: "audioBass", depth: 0.3 },
+      palettePhase: { source: "audioBody", depth: 0.4 },
+      warp: { source: "audioAir", depth: -0.2 },
       growthSpeed: { source: "bass", depth: -0.4 },
       twist: { source: "kick", depth: 0.2 },
     },
-    ["rotation", "growthSpeed", "twist"],
+    [
+      "rotation",
+      "echoDecay",
+      "echoDrift",
+      "palettePhase",
+      "warp",
+      "growthSpeed",
+      "twist",
+    ],
   );
   assert.equal(getAudioRoute(model, "rotation").source, "none");
+  assert.equal(getAudioRoute(model, "echoDecay").source, "none");
   assert.deepEqual(audioMatrixForModel(model), {
+    echoDrift: { source: "audioLow", depth: 0.3, owner: "user" },
+    palettePhase: { source: "audioMid", depth: 0.4, owner: "user" },
+    warp: { source: "audioHigh", depth: -0.2, owner: "user" },
     growthSpeed: { source: "bass", depth: -0.4, owner: "user" },
     twist: { source: "kick", depth: 0.2, owner: "user" },
   });
@@ -35,7 +52,7 @@ test("restoring retired Inception routes disables them while preserving Full/Kic
   );
   assert.equal(
     applyAudioModulation(range, 50, getAudioRoute(model, "growthSpeed"), {
-      bass: 1,
+      low: 1,
     }),
     30,
   );
@@ -52,7 +69,7 @@ test("restoring retired audio destination routes drops them while keeping existi
     model,
     {
       audioRippleAmount: { source: "audioBeat", depth: 0.9, owner: "preset" },
-      audioSporeAmount: { source: "audioBody", depth: 0.75, owner: "preset" },
+      audioSporeAmount: { source: "audioMid", depth: 0.75, owner: "preset" },
       echoDecay: { source: "audioBeat", depth: 0.8, owner: "preset", ceiling: 0.7 },
       palettePhase: { source: "audioBeat", depth: 0.18, owner: "preset" },
     },
@@ -65,34 +82,38 @@ test("restoring retired audio destination routes drops them while keeping existi
   restoreAudioMatrix(model, {}, []);
 });
 
-test("source registry, legacy music alias and depth validation share a safe contract", () => {
+test("source registry exposes Off/Kick/Low/Mid/High, normalizes legacy names, and validates depth", () => {
   assert.deepEqual(
-    MODULATION_SOURCES.map(({ value }) => value),
+    MODULATION_SOURCES.map(({ value, label }) => ({ value, label })),
     [
-      "none",
-      "audioBass",
-      "audioBody",
-      "audioAir",
-      "audioBeat",
-      "audioActivity",
+      { value: "none", label: "Off" },
+      { value: "audioBeat", label: "Kick" },
+      { value: "audioLow", label: "Low" },
+      { value: "audioMid", label: "Mid" },
+      { value: "audioHigh", label: "High" },
     ],
   );
+  assert.equal(normalizeAudioSource("audioBass"), "audioLow");
+  assert.equal(normalizeAudioSource("audioBody"), "audioMid");
+  assert.equal(normalizeAudioSource("audioAir"), "audioHigh");
+  assert.equal(normalizeAudioSource("audioActivity"), "none");
+  assert.equal(normalizeAudioSource("activity"), "none");
   const levels = {
-    bass: 0.1,
-    body: 0.2,
-    air: 0.3,
+    low: 0.1,
+    mid: 0.2,
+    high: 0.3,
     kick: 0.4,
-    activity: 0.5,
     music: 0.6,
     hasSignal: true,
   };
   assert.deepEqual(
     MODULATION_SOURCES.map(({ value }) => getModulationLevel(value, levels)),
-    [0, 0.1, 0.2, 0.3, 0.4, 0.5],
+    [0, 0.4, 0.1, 0.2, 0.3],
   );
   assert.equal(getModulationLevel("bass", levels), 0.6);
+  assert.equal(getModulationLevel("audioActivity", levels), 0);
   assert.equal(
-    getModulationLevel("audioBass", { ...levels, hasSignal: false }),
+    getModulationLevel("audioLow", { ...levels, hasSignal: false }),
     0.1,
   );
   for (const depth of [NaN, Infinity, "invalid", "", null, false, {}, []])

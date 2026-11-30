@@ -79,8 +79,8 @@ export class CameraMotionEngine {
     const decayLambda = mode === "punchy" ? 6.5 : 8.5;
     this.kickPulse *= Math.exp(-decayLambda * dt);
 
-    // Continuous smoothed bass breathing
-    const rawBass = Number(levels.bass) || 0;
+    // Continuous smoothed low-band breathing
+    const rawBass = Number(levels.low ?? levels.bass) || 0;
     this.smoothBass += (rawBass - this.smoothBass) * Math.min(1.0, dt * 8.0);
     const breath = this.smoothBass * kBreath * strength;
 

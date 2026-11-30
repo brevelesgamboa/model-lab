@@ -44,6 +44,9 @@ test("audio visualizer overlay toggles cleanly, opens settings popover and confi
 
   // Configure mode, style and fill
   const modeSelect = page.locator("#visualizer-mode-select");
+  await expect(modeSelect.locator('option[value="bass_history"]')).toHaveText(
+    "Low History",
+  );
   await modeSelect.selectOption("bass_history");
   await expect(modeSelect).toHaveValue("bass_history");
 
