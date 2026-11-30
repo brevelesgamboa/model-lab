@@ -24,9 +24,17 @@ test("offline PyTorch script compiles, stays in sync with dist/, and serves via 
   assert.match(sourceText, /vgg16/);
   assert.match(sourceText, /vgg19/);
 
-  const pyCompile = spawnSync("python3", ["-m", "py_compile", scriptPath], {
-    encoding: "utf8",
-  });
+  const pyTempDir = await mkdtemp(path.join(tmpdir(), "gl-offline-pyc-"));
+  t.after(() => rm(pyTempDir, { recursive: true, force: true }));
+  const pyCompile = spawnSync(
+    "python3",
+    [
+      "-B",
+      "-c",
+      `import py_compile; py_compile.compile(${JSON.stringify(scriptPath)}, cfile=${JSON.stringify(path.join(pyTempDir, "train_texture_nca.pyc"))}, doraise=True)`,
+    ],
+    { encoding: "utf8" },
+  );
   assert.equal(pyCompile.status, 0, pyCompile.stderr || pyCompile.stdout);
 
   const distScriptPath = path.join(root, "dist/assets/downloads/train_texture_nca.py");
@@ -121,7 +129,7 @@ with torch.no_grad():
 
 print(json.dumps({"mask": mask.reshape(-1).tolist(), "pyBytes": py_bytes.reshape(-1).tolist(), "shippedSteps": shipped_steps}))
 `;
-  const run = spawnSync("python3", ["-c", pyRunner], { encoding: "utf8" });
+  const run = spawnSync("python3", ["-B", "-c", pyRunner], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr || run.stdout);
 
   const lastLine = run.stdout.trim().split("\n").at(-1);
