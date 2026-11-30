@@ -18,8 +18,10 @@ import { displayMessage } from "../ui/messages.js";
 import { terminal } from "../ui/terminal.js";
 import { updateRangeProgress } from "../ui/workbench-shell.js";
 
-const VALID_GRID_SIZES = new Set([32, 48, 64, 96]);
-const VALID_STEP_BUDGETS = new Set([400, 800, 1400]);
+const VALID_GRID_SIZES = new Set([32, 48]);
+const VALID_STEP_BUDGETS = new Set([150, 250, 400]);
+const OFFLINE_CLI_COMMAND =
+  "pip install torch torchvision pillow numpy\npython train_texture_nca.py --target texture.png --out custom.json";
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 const CROP_VIEWPORT_SIZE = 256;
 export const DEFAULT_STARTING_WEIGHTS = "membrane-field";
@@ -61,17 +63,17 @@ export const TRAINER_ENGINE_SPECS = Object.freeze({
   "pyramid-patch-ot": Object.freeze({
     label: "Pyramid Patch OT",
     description:
-      "Built-in zero-download μNCA-style multi-scale patch optimal transport using bundled TensorFlow.js.",
+      "Built-in zero-download μNCA-style multi-scale patch optimal transport with cached target sorts for fast 32×32 organic drafts.",
   }),
   mobilenet: Object.freeze({
     label: "Perceptual CNN (MobileNet)",
     description:
-      "Opt-in external download from Google's public TF.js CDN, cached locally in this browser.",
+      "Slower per step in the browser. Opt-in external download from Google's public TF.js CDN, cached locally in this browser.",
   }),
   "fast-random-gram": Object.freeze({
     label: "Fast Random Gram",
     description:
-      "Built-in lightweight multi-scale random filter Gram statistics fallback with low memory overhead.",
+      "Fastest built-in option: lightweight multi-scale random filter Gram statistics with lowest memory and WebGL overhead.",
   }),
 });
 
@@ -257,6 +259,7 @@ export function createNcaTrainerController({
   trainingEngineFactory = runNcaTrainingSession,
   loadInitialCheckpoint = loadTrainerInitialCheckpoint,
   runtimeFactory = (options) => new TextureNcaRuntime(options),
+  clipboardWrite = null,
   maxIterations = DEFAULT_TRAINING_STEPS,
   previewInterval = 25,
 }) {
@@ -279,6 +282,9 @@ export function createNcaTrainerController({
   let lossHistory = [];
   let commonsAbortController = null;
   let commonsSelectionAbortController = null;
+  let copyFeedbackTimer = null;
+  const copyResetLabel =
+    elements.trainerCopyCli?.textContent?.trim() || "Copy command";
   const eventController = new AbortController();
   const patchWorkCanvas = document.createElement("canvas");
   const livePreviewWorkCanvas = document.createElement("canvas");
@@ -1661,6 +1667,12 @@ export function createNcaTrainerController({
       options,
     );
 
+    elements.trainerCopyCli?.addEventListener(
+      "click",
+      () => void copyOfflineCommand(),
+      options,
+    );
+
     elements.commonsForm?.addEventListener("submit", runCommonsSearch, options);
     elements.commonsLicense?.addEventListener(
       "change",
@@ -1684,8 +1696,43 @@ export function createNcaTrainerController({
     void refreshPanels();
   }
 
+  async function copyOfflineCommand() {
+    const commandText =
+      elements.trainerOfflineCli?.textContent?.trim() || OFFLINE_CLI_COMMAND;
+    const write =
+      typeof clipboardWrite === "function"
+        ? clipboardWrite
+        : navigator?.clipboard?.writeText
+          ? (text) => navigator.clipboard.writeText(text)
+          : null;
+    if (!write) {
+      setStatus("Select and copy the offline GPU command manually");
+      return false;
+    }
+    try {
+      await write(commandText);
+      if (elements.trainerCopyCli) {
+        elements.trainerCopyCli.textContent = "Copied!";
+        clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = setTimeout(() => {
+          copyFeedbackTimer = null;
+          if (!disposed && elements.trainerCopyCli) {
+            elements.trainerCopyCli.textContent = copyResetLabel;
+          }
+        }, 1800);
+      }
+      setStatus("Offline GPU command copied");
+      return true;
+    } catch {
+      setStatus("Clipboard copy blocked; copy the command manually");
+      return false;
+    }
+  }
+
   function dispose() {
     disposed = true;
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = null;
     eventController.abort();
     commonsAbortController?.abort();
     commonsSelectionAbortController?.abort();

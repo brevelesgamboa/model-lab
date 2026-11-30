@@ -120,6 +120,9 @@ function setup(t, options = {}) {
       "trainerImportJson",
       "trainerOpenLab",
       "trainerExportJson",
+      "trainerOfflineCli",
+      "trainerDownloadScript",
+      "trainerCopyCli",
       "trainerPatchPreview",
       "trainerLivePreview",
       "trainerCheckpointList",
@@ -194,7 +197,7 @@ test("controller saves runtime thumbnails for imports and renders legacy thumbna
   assert.ok(images.some((img) => img.src === "data:image/png;base64,bGVnYWN5"));
 });
 
-test("Continue button forwards exact weights and pool, adds 400 steps, and updates the same checkpoint", async (t) => {
+test("Continue button forwards exact weights and pool, adds 200 steps, and updates the same checkpoint", async (t) => {
   const calls = [];
   const weights = [new Float32Array([0.1234]), new Float32Array([0.9876])];
   const pool = [new Float32Array([0.5678])];
@@ -242,17 +245,17 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
     { type: "image/png", name: "target.png", size: 32 },
   ];
   await elements.trainerImageUpload.emit("change");
-  elements.trainerStepBudget.value = "400";
+  elements.trainerStepBudget.value = "250";
   await elements.trainerStart.emit("click");
-  assert.equal(calls[0].gridSize, 48);
-  assert.equal(calls[0].maxIterations, 400);
+  assert.equal(calls[0].gridSize, 32);
+  assert.equal(calls[0].maxIterations, 250);
   assert.equal(calls[0].initialCheckpoint.id, "membrane-field");
   assert.equal(calls[0].retainTrainer, true);
   assert.equal(calls[0].patch.width, 128);
   assert.equal(calls[0].patch.height, 128);
-  assert.equal(elements.trainerStatStep.textContent, "400");
+  assert.equal(elements.trainerStatStep.textContent, "250");
   assert.equal(elements.trainerContinue.disabled, false);
-  assert.match(elements.trainerStatus.textContent, /validated best EMA checkpoint from step 399/);
+  assert.match(elements.trainerStatus.textContent, /validated best EMA checkpoint from step 249/);
   assert.equal(elements.trainerStatTensors.textContent, "94");
   const before = await store.getCheckpoint("trained-texture");
   assert.notEqual(before.previewThumbnailDataUrl, before.thumbnailDataUrl);
@@ -269,23 +272,39 @@ test("Continue button forwards exact weights and pool, adds 400 steps, and updat
     before.thumbnailDataUrl,
   );
   await elements.trainerContinue.emit("click");
-  assert.equal(calls[1].extraSteps, 400);
+  assert.equal(calls[1].extraSteps, 200);
   assert.equal(calls[1].trainingState, trainingState);
   assert.equal(calls[1].initialCheckpoint, null);
   assert.equal(released, false);
-  assert.equal(calls[1].resumeState.iteration, 400);
+  assert.equal(calls[1].resumeState.iteration, 250);
   assert.equal(calls[1].resumeState.weights, weights);
   assert.equal(calls[1].resumeState.pool, pool);
   assert.equal(calls[1].patch, calls[0].patch);
-  assert.equal(elements.trainerStatStep.textContent, "800");
+  assert.equal(elements.trainerStatStep.textContent, "450");
   assert.equal((await store.listCheckpoints()).length, 1);
-  assert.equal((await store.getCheckpoint("trained-texture")).step, 800);
-  elements.trainerGridSize.value = "32";
+  assert.equal((await store.getCheckpoint("trained-texture")).step, 450);
+  elements.trainerGridSize.value = "48";
   await elements.trainerGridSize.emit("change");
   assert.equal(elements.trainerContinue.disabled, true);
   assert.equal(await controller.continueTraining(), false);
   assert.equal(released, true);
   assert.equal(elements.trainerStatTensors.textContent, "7", "config changes refresh disposed continuation telemetry immediately");
+});
+
+test("Offline GPU card copies two-line CLI command and updates confirmation label", async (t) => {
+  const copied = [];
+  const { controller, elements } = setup(t, {
+    clipboardWrite: async (text) => {
+      copied.push(text);
+    },
+  });
+  elements.trainerOfflineCli.textContent =
+    "pip install torch torchvision pillow numpy\npython train_texture_nca.py --target texture.png --out custom.json";
+  elements.trainerCopyCli.textContent = "Copy command";
+  controller.initialize();
+  await elements.trainerCopyCli.emit("click");
+  assert.deepEqual(copied, [elements.trainerOfflineCli.textContent]);
+  assert.equal(elements.trainerCopyCli.textContent, "Copied!");
 });
 
 test("starting weights resolve all shipped paths, skip fetch for scratch, and report failures", async () => {

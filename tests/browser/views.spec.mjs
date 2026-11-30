@@ -1,4 +1,7 @@
+import { once } from "node:events";
+import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { createStaticServer } from "../../server.mjs";
 
 async function textureImageFile(page, width = 256, height = 128) {
   const url = await page.evaluate(
@@ -133,11 +136,44 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
   test.setTimeout(75_000);
   await expect(page.locator("#trainer-stop")).toBeDisabled();
   await expect(page.locator("#trainer-continue")).toBeDisabled();
-  await expect(page.locator("#trainer-grid-size")).toHaveValue("48");
-  await expect(page.locator("#trainer-step-budget")).toHaveValue("800");
+  await expect(page.locator("#trainer-grid-size")).toHaveValue("32");
+  await expect(page.locator("#trainer-grid-size option")).toHaveCount(2);
+  await expect(page.locator("#trainer-step-budget")).toHaveValue("250");
   await expect(page.locator("#trainer-starting-weights")).toHaveValue("membrane-field");
   await expect(page.locator("#trainer-starting-weights option")).toHaveCount(4);
-  await page.locator("#trainer-step-budget").selectOption("400");
+  await page.locator("#trainer-step-budget").selectOption("150");
+  await expect(page.locator("#trainer-download-script")).toHaveAttribute(
+    "download",
+    "train_texture_nca.py",
+  );
+  await expect(page.locator("#trainer-download-script")).toHaveAttribute(
+    "href",
+    "./assets/downloads/train_texture_nca.py",
+  );
+  await expect(page.locator("#trainer-offline-cli")).toContainText(
+    "pip install torch torchvision pillow numpy",
+  );
+  await expect(page.locator("#trainer-offline-cli")).toContainText(
+    "python train_texture_nca.py --target texture.png --out custom.json",
+  );
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("#trainer-copy-cli").click();
+  await expect(page.locator("#trainer-copy-cli")).toHaveText("Copied!");
+  const copiedText = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copiedText).toContain("python train_texture_nca.py --target texture.png --out custom.json");
+
+  const distServer = await createStaticServer(path.resolve("dist"));
+  distServer.listen(0, "127.0.0.1");
+  await once(distServer, "listening");
+  try {
+    const scriptUrl = `http://127.0.0.1:${distServer.address().port}/assets/downloads/train_texture_nca.py`;
+    const scriptResponse = await page.request.get(scriptUrl);
+    expect(scriptResponse.status()).toBe(200);
+    expect(await scriptResponse.text()).toContain("latent-field-texture-nca-v1");
+  } finally {
+    distServer.closeAllConnections();
+    await new Promise((resolve) => distServer.close(resolve));
+  }
   await expect(page.locator("#trainer-crop-zoom")).toBeDisabled();
 
   await page.locator("#trainer-start").click();
@@ -197,11 +233,11 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
     .evaluate((canvas) => canvas.toDataURL());
   expect(afterPatch).not.toBe(beforePatch);
 
-  await page.locator("#trainer-grid-size").selectOption("96");
+  await page.locator("#trainer-grid-size").selectOption("48");
   await expect(page.locator("#trainer-patch-meta")).toHaveText(
     "128 × 128 px patch ready",
   );
-  await expect(page.locator("#trainer-stat-grid")).toHaveText("96 × 96");
+  await expect(page.locator("#trainer-stat-grid")).toHaveText("48 × 48");
 
   await page.locator("#trainer-loss-engine").selectOption("mobilenet");
   await expect(page.locator("#trainer-engine-note")).toContainText(

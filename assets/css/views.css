@@ -356,6 +356,55 @@
 .trainer-checkpoint-actions .action-button {
   flex: 1 1 auto;
 }
+.trainer-offline-card {
+  margin-top: 14px;
+  padding: 13px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-card-nested);
+}
+.trainer-offline-card__head strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.trainer-offline-card__copy {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.trainer-offline-cli {
+  margin: 0 0 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-dim);
+  border-radius: 4px;
+  background: #06070a;
+  color: #e4e8f0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre;
+}
+.trainer-offline-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trainer-offline-card__actions .action-button,
+.trainer-offline-card__actions .mini-button {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-decoration: none;
+  text-align: center;
+}
+.trainer-offline-card__actions code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
 .field__heading {
   display: flex;
   align-items: center;

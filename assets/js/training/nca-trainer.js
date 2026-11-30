@@ -20,9 +20,9 @@ import {
 } from "./nca-checkpoint-validation.js";
 
 export const NCA_WEIGHT_SCALES = Object.freeze([4, 2]);
-export const DEFAULT_TRAINING_GRID_SIZE = 48;
-export const DEFAULT_TRAINING_STEPS = 800;
-export const DEFAULT_CONTINUE_STEPS = 400;
+export const DEFAULT_TRAINING_GRID_SIZE = 32;
+export const DEFAULT_TRAINING_STEPS = 250;
+export const DEFAULT_CONTINUE_STEPS = 200;
 export const DEFAULT_LEARNING_RATE = 0.001;
 export const MIN_LEARNING_RATE = 0.00015;
 export const WEBGL_TEXTURE_DELETE_THRESHOLD = 64 * 1024 * 1024;

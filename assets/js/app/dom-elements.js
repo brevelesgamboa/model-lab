@@ -217,6 +217,9 @@ export function collectElements() {
     trainerImportJson: document.getElementById("trainer-import-json"),
     trainerExportJson: document.getElementById("trainer-export-json"),
     trainerOpenLab: document.getElementById("trainer-open-lab"),
+    trainerOfflineCli: document.getElementById("trainer-offline-cli"),
+    trainerDownloadScript: document.getElementById("trainer-download-script"),
+    trainerCopyCli: document.getElementById("trainer-copy-cli"),
 
     trainerLivePreview: document.getElementById("trainer-live-preview"),
     trainerLossChart: document.getElementById("trainer-loss-chart"),

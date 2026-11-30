@@ -21,7 +21,11 @@ const mimeTypes = {
   ".wasm": "application/wasm",
   ".md": "text/plain; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".py": "text/x-python; charset=utf-8",
 };
+
+const OFFLINE_TRAINER_DOWNLOAD = "assets/downloads/train_texture_nca.py";
+const OFFLINE_TRAINER_SOURCE = "tools/offline-trainer/train_texture_nca.py";
 
 function isPublic(relative) {
   if (relative.split("/").some((part) => part.startsWith(".") || part === ".."))
@@ -35,9 +39,11 @@ function isPublic(relative) {
       "THIRD_PARTY_NOTICES.md",
       "LICENSE",
       "models/inpainting/migan_pipeline_v2.onnx",
+      OFFLINE_TRAINER_DOWNLOAD,
     ].includes(relative) ||
     [
       "assets/css/",
+      "assets/downloads/",
       "assets/js/",
       "assets/vendor/",
       "models/digiface/",
@@ -68,10 +74,23 @@ export async function createStaticServer(directory) {
         response.writeHead(404).end("Not found");
         return;
       }
-      const filepath = await realpath(path.resolve(root, relative));
+      let filepath;
+      try {
+        filepath = await realpath(path.resolve(root, relative));
+      } catch (error) {
+        if (error?.code === "ENOENT" && relative === OFFLINE_TRAINER_DOWNLOAD) {
+          filepath = await realpath(path.resolve(root, OFFLINE_TRAINER_SOURCE));
+        } else {
+          throw error;
+        }
+      }
       const resolved = path.relative(root, filepath).split(path.sep).join("/");
+      const allowedResolved =
+        isPublic(resolved) ||
+        (relative === OFFLINE_TRAINER_DOWNLOAD &&
+          resolved === OFFLINE_TRAINER_SOURCE);
       if (
-        !isPublic(resolved) ||
+        !allowedResolved ||
         resolved.startsWith("../") ||
         path.isAbsolute(resolved)
       ) {

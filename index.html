@@ -1264,9 +1264,10 @@
                     Texture Trainer
                   </h1>
                   <p>
-                    Crop a square texture motif, configure local Neural Cellular
-                    Automata training, or import a Texture NCA checkpoint JSON
-                    for Neural Growth.
+                    Fast in-browser organic sketchpad for quick 30 to 60 second
+                    NCA texture drafts. For sharp, high-detail textures, use the
+                    Offline GPU Script below and import the JSON checkpoint back
+                    here.
                   </p>
                 </div>
               </div>
@@ -1412,19 +1413,17 @@
                   <label class="field">
                     <span>Training grid resolution</span>
                     <select id="trainer-grid-size">
-                      <option value="32">32×32 Draft</option>
-                      <option value="48" selected>48×48 Balanced (default)</option>
-                      <option value="64">64×64 Detailed</option>
-                      <option value="96">96×96 Ultra</option>
+                      <option value="32" selected>32×32 Fast (Default)</option>
+                      <option value="48">48×48 Balanced</option>
                     </select>
                   </label>
 
                   <label class="field">
                     <span>Training step budget</span>
                     <select id="trainer-step-budget">
-                      <option value="400">400 Quick</option>
-                      <option value="800" selected>800 Standard</option>
-                      <option value="1400">1400 High Quality</option>
+                      <option value="150">150 Quick Sketch</option>
+                      <option value="250" selected>250 Fast (Default)</option>
+                      <option value="400">400 Extended</option>
                     </select>
                   </label>
 
@@ -1432,13 +1431,13 @@
                     <span>Loss / feature engine</span>
                     <select id="trainer-loss-engine">
                       <option value="pyramid-patch-ot" selected>
-                        Pyramid Patch OT
-                      </option>
-                      <option value="mobilenet">
-                        Perceptual CNN (MobileNet)
+                        Pyramid Patch OT (Default)
                       </option>
                       <option value="fast-random-gram">
-                        Fast Random Gram
+                        Fast Random Gram (Fastest)
+                      </option>
+                      <option value="mobilenet">
+                        Perceptual CNN (MobileNet · Slower)
                       </option>
                     </select>
                   </label>
@@ -1447,7 +1446,8 @@
                     <strong>Pyramid Patch OT</strong>
                     <p>
                       Built-in zero-download μNCA-style multi-scale patch
-                      optimal transport using bundled TensorFlow.js.
+                      optimal transport with cached target sorts for fast 32×32
+                      organic drafts.
                     </p>
                   </div>
 
@@ -1481,7 +1481,7 @@
                       type="button"
                       disabled
                     >
-                      Continue (+400 steps)
+                      Continue (+200 steps)
                     </button>
                   </div>
 
@@ -1522,6 +1522,43 @@
                     >
                       Open in Lab
                     </button>
+                  </div>
+
+                  <div
+                    class="trainer-offline-card"
+                    aria-label="Offline GPU Training"
+                  >
+                    <div class="trainer-offline-card__head">
+                      <strong>Offline GPU Training (Higher Quality)</strong>
+                    </div>
+                    <p class="trainer-offline-card__copy">
+                      Use the browser controls for quick organic drafts, or run
+                      the standalone PyTorch + VGG script on a local GPU or
+                      Google Colab for sharp, high-detail textures and import
+                      the JSON back here.
+                    </p>
+                    <pre
+                      id="trainer-offline-cli"
+                      class="trainer-offline-cli"
+                    ><code>pip install torch torchvision pillow numpy
+python train_texture_nca.py --target texture.png --out custom.json</code></pre>
+                    <div class="trainer-offline-card__actions">
+                      <a
+                        id="trainer-download-script"
+                        class="action-button action-button--secondary"
+                        href="./assets/downloads/train_texture_nca.py"
+                        download="train_texture_nca.py"
+                      >
+                        Download <code>train_texture_nca.py</code>
+                      </a>
+                      <button
+                        id="trainer-copy-cli"
+                        class="mini-button"
+                        type="button"
+                      >
+                        Copy command
+                      </button>
+                    </div>
                   </div>
                 </section>
 
@@ -1575,7 +1612,7 @@
                     </div>
                     <div>
                       <dt>Grid size</dt>
-                      <dd id="trainer-stat-grid">48 × 48</dd>
+                      <dd id="trainer-stat-grid">32 × 32</dd>
                     </div>
                     <div>
                       <dt>Engine</dt>

@@ -49,11 +49,26 @@ const staticFiles = [
   "assets/vendor/tensorflow/tf-backend-webgpu.min.js",
   "assets/vendor/tensorflow/LICENSE",
 ];
+const mirroredFiles = [
+  [
+    "tools/offline-trainer/train_texture_nca.py",
+    "assets/downloads/train_texture_nca.py",
+  ],
+];
 for (const relative of staticFiles) {
   await mkdir(path.dirname(path.join(destination, relative)), {
     recursive: true,
   });
   await cp(path.join(root, relative), path.join(destination, relative));
+}
+for (const [sourceRelative, destinationRelative] of mirroredFiles) {
+  await mkdir(path.dirname(path.join(destination, destinationRelative)), {
+    recursive: true,
+  });
+  await cp(
+    path.join(root, sourceRelative),
+    path.join(destination, destinationRelative),
+  );
 }
 // The optional official MI-GAN file is copied only when explicitly installed.
 // It is not a required release asset and is never downloaded by the build.

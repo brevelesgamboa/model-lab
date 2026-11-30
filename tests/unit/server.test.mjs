@@ -39,6 +39,7 @@ test("static server serves public assets and rejects private and encoded paths",
     "/.git/config",
     "/%2egit/config",
     "/tools/check.mjs",
+    "/tools/offline-trainer/train_texture_nca.py",
     "/%74ools/check.mjs",
     "/node_modules/package.json",
     "/models/classic-googlenet/deploy.prototxt",
@@ -46,6 +47,10 @@ test("static server serves public assets and rejects private and encoded paths",
   ]) {
     assert.equal((await fetch(base + target)).status, 404, target);
   }
+  const pyResponse = await fetch(base + "/assets/downloads/train_texture_nca.py");
+  assert.equal(pyResponse.status, 200);
+  assert.match(pyResponse.headers.get("content-type") || "", /^text\//);
+  assert.match(await pyResponse.text(), /latent-field-texture-nca-v1/);
   assert.equal((await fetch(base, { method: "POST" })).status, 405);
   assert.equal((await fetch(base, { method: "HEAD" })).status, 200);
 });
