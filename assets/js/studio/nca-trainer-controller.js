@@ -22,6 +22,8 @@ const VALID_GRID_SIZES = new Set([32, 48]);
 const VALID_STEP_BUDGETS = new Set([150, 250, 400]);
 const OFFLINE_CLI_COMMAND =
   "pip install torch torchvision pillow numpy\npython train_texture_nca.py --target texture.png --out custom.json";
+const OFFLINE_AMD_HINT =
+  "# AMD Linux: install ROCm PyTorch wheels; use --device rocm. RX 6700 XT: add --amd-gfx-override 10.3.0.";
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 const CROP_VIEWPORT_SIZE = 256;
 export const DEFAULT_STARTING_WEIGHTS = "membrane-field";
@@ -1697,8 +1699,7 @@ export function createNcaTrainerController({
   }
 
   async function copyOfflineCommand() {
-    const commandText =
-      elements.trainerOfflineCli?.textContent?.trim() || OFFLINE_CLI_COMMAND;
+    const commandText = `${elements.trainerOfflineCli?.textContent?.trim() || OFFLINE_CLI_COMMAND}\n${OFFLINE_AMD_HINT}`;
     const write =
       typeof clipboardWrite === "function"
         ? clipboardWrite

@@ -291,7 +291,7 @@ test("Continue button forwards exact weights and pool, adds 200 steps, and updat
   assert.equal(elements.trainerStatTensors.textContent, "7", "config changes refresh disposed continuation telemetry immediately");
 });
 
-test("Offline GPU card copies two-line CLI command and updates confirmation label", async (t) => {
+test("Offline GPU card copies CLI with AMD guidance and updates confirmation label", async (t) => {
   const copied = [];
   const { controller, elements } = setup(t, {
     clipboardWrite: async (text) => {
@@ -303,7 +303,11 @@ test("Offline GPU card copies two-line CLI command and updates confirmation labe
   elements.trainerCopyCli.textContent = "Copy command";
   controller.initialize();
   await elements.trainerCopyCli.emit("click");
-  assert.deepEqual(copied, [elements.trainerOfflineCli.textContent]);
+  assert.equal(copied.length, 1);
+  assert.ok(copied[0].startsWith(elements.trainerOfflineCli.textContent));
+  assert.match(copied[0], /# AMD Linux: install ROCm PyTorch wheels/);
+  assert.match(copied[0], /--device rocm/);
+  assert.match(copied[0], /--amd-gfx-override 10\.3\.0/);
   assert.equal(elements.trainerCopyCli.textContent, "Copied!");
 });
 

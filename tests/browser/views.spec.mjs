@@ -157,10 +157,14 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
     "python train_texture_nca.py --target texture.png --out custom.json",
   );
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await expect(page.locator(".trainer-offline-card")).toContainText("ROCm PyTorch wheels");
+  await expect(page.locator(".trainer-offline-card")).toContainText("--amd-gfx-override 10.3.0");
   await page.locator("#trainer-copy-cli").click();
   await expect(page.locator("#trainer-copy-cli")).toHaveText("Copied!");
   const copiedText = await page.evaluate(() => navigator.clipboard.readText());
   expect(copiedText).toContain("python train_texture_nca.py --target texture.png --out custom.json");
+  expect(copiedText).toContain("--device rocm");
+  expect(copiedText).toContain("--amd-gfx-override 10.3.0");
 
   const distServer = await createStaticServer(path.resolve("dist"));
   distServer.listen(0, "127.0.0.1");

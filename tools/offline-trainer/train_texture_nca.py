@@ -17,12 +17,25 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import re
 import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
+
+# HSA reads this during runtime initialization, so parse it before any torch import
+# (including indirect imports through torchvision). The full CLI reuses this parser.
+_amd_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+_amd_parser.add_argument(
+    "--amd-gfx-override",
+    metavar="VERSION",
+    help="Set HSA_OVERRIDE_GFX_VERSION before importing torch (RX 6700 XT: 10.3.0). Existing environment wins.",
+)
+_amd_args, _ = _amd_parser.parse_known_args()
+if _amd_args.amd_gfx_override:
+    os.environ.setdefault("HSA_OVERRIDE_GFX_VERSION", _amd_args.amd_gfx_override)
 
 try:
     import numpy as np
@@ -36,6 +49,7 @@ except ImportError as exc:
     sys.stderr.write(
         f"Missing Python dependency ({missing}). Install dependencies with:\n"
         "  pip install torch torchvision pillow numpy\n"
+        "AMD on Linux: use PyTorch ROCm wheels instead; see https://pytorch.org/get-started/locally/\n"
     )
     sys.exit(1)
 
@@ -54,6 +68,17 @@ VGG_TAP_INDICES = {
 }
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+ROCM_INSTALL_HINT = (
+    "Install PyTorch ROCm wheels in your active Python environment: "
+    "python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm7.1 "
+    "(use a fresh venv if CUDA/CPU wheels are already installed). "
+    "For RX 6700 XT / gfx1031, try --amd-gfx-override 10.3.0."
+)
+ROCM_ACCESS_HINT = (
+    "Check /dev/kfd and /dev/dri/renderD* access (video/render groups), "
+    "the AMD driver, and GPU visibility. For RX 6700 XT / gfx1031, "
+    "try --amd-gfx-override 10.3.0 (HSA_OVERRIDE_GFX_VERSION=10.3.0)."
+)
 
 
 def sanitize_id(raw: str) -> str:
@@ -68,8 +93,17 @@ def sanitize_name(raw: str) -> str:
 
 def resolve_device(preference: str) -> torch.device:
     pref = preference.lower().strip()
+    if pref == "rocm":
+        if torch.version.hip is None:
+            raise RuntimeError("ROCm requested via --device rocm, but this PyTorch build has no HIP support. " + ROCM_INSTALL_HINT)
+        if not torch.cuda.is_available():
+            raise RuntimeError("ROCm/HIP is installed, but no AMD GPU is available. " + ROCM_ACCESS_HINT)
+        # PyTorch deliberately exposes HIP devices through its cuda API.
+        return torch.device("cuda")
     if pref == "cuda":
         if not torch.cuda.is_available():
+            if torch.version.hip is not None:
+                raise RuntimeError("ROCm/HIP is installed, but no AMD GPU is available. " + ROCM_ACCESS_HINT)
             raise RuntimeError("CUDA requested via --device cuda, but no CUDA GPU is available.")
         return torch.device("cuda")
     if pref == "mps":
@@ -83,6 +117,26 @@ def resolve_device(preference: str) -> torch.device:
     if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cpu")
+
+
+def log_device(device: torch.device, preference: str) -> None:
+    override = os.environ.get("HSA_OVERRIDE_GFX_VERSION")
+    print(f"[offline-nca] torch={torch.__version__} HIP={torch.version.hip} CUDA={torch.version.cuda}")
+    print(f"[offline-nca] HSA_OVERRIDE_GFX_VERSION={override if override is not None else 'not set'}")
+    if device.type == "cuda":
+        backend = f"ROCm/HIP {torch.version.hip}" if torch.version.hip is not None else f"NVIDIA CUDA {torch.version.cuda}"
+        print(f"[offline-nca] accelerator={backend} GPU={torch.cuda.get_device_name(0)}")
+    else:
+        print(f"[offline-nca] accelerator={'Apple MPS' if device.type == 'mps' else 'CPU'}")
+    if preference == "auto" and device.type == "cpu":
+        if torch.version.hip is not None:
+            hint = "ROCm/HIP reports no available GPU. " + ROCM_ACCESS_HINT
+        elif sys.platform.startswith("linux"):
+            build = f"NVIDIA CUDA {torch.version.cuda}" if torch.version.cuda else "CPU-only"
+            hint = f"This {build} PyTorch build has no available GPU and no ROCm/HIP support. AMD GPUs need ROCm wheels. " + ROCM_INSTALL_HINT
+        else:
+            hint = "PyTorch reports no available CUDA/ROCm or Apple MPS accelerator; check your PyTorch build and GPU drivers."
+        print(f"[offline-nca] auto fell back to CPU: {hint}", file=sys.stderr)
 
 
 def periodic_pad2d(x: torch.Tensor, pad: int) -> torch.Tensor:
@@ -598,7 +652,9 @@ def cosine_lr_with_hold(step: int, total_steps: int, max_lr: float, min_lr: floa
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Offline PyTorch + VGG Texture NCA trainer exporting latent-field-texture-nca-v1 JSON."
+        description="Offline PyTorch + VGG Texture NCA trainer exporting latent-field-texture-nca-v1 JSON.",
+        parents=[_amd_parser],
+        allow_abbrev=False,
     )
     parser.add_argument("--target", required=True, type=Path, help="Path to target texture image.")
     parser.add_argument("--out", type=Path, default=None, help="Output .json checkpoint path.")
@@ -623,9 +679,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--device",
-        choices=("auto", "cuda", "mps", "cpu"),
+        choices=("auto", "cuda", "rocm", "mps", "cpu"),
         default="auto",
-        help="Compute device (default: auto).",
+        help="Compute device (default: auto; rocm requires HIP-enabled PyTorch and uses its cuda API).",
     )
     parser.add_argument("--preview-dir", type=Path, default=None, help="Optional directory for PNG progress snapshots.")
     parser.add_argument("--seed", type=int, default=20261006, help="PRNG seed (default: 20261006).")
@@ -644,6 +700,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.pool_size < args.batch_size:
         args.pool_size = args.batch_size
 
+    try:
+        device = resolve_device(args.device)
+    except RuntimeError as exc:
+        print(f"[offline-nca] error: {exc}", file=sys.stderr)
+        return 1
+    log_device(device, args.device)
+    print(f"[offline-nca] device={device} backbone={args.backbone} size={args.size} steps={args.steps}")
+
     out_path = args.out or Path(f"{args.target.stem}.nca-checkpoint.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     display_name = sanitize_name(args.name or out_path.stem.replace(".nca-checkpoint", "").replace("-", " ").replace("_", " "))
@@ -652,9 +716,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
-
-    device = resolve_device(args.device)
-    print(f"[offline-nca] device={device} backbone={args.backbone} size={args.size} steps={args.steps}")
 
     warm_weights = None
     weight_scales = DEFAULT_WEIGHT_SCALES
