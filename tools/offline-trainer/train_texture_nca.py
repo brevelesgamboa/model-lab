@@ -764,7 +764,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=4, help="Training batch size (default: 4).")
     parser.add_argument("--lr", type=float, default=2e-3, help="Initial Adam learning rate (default: 2e-3).")
     parser.add_argument("--warm-start", type=Path, default=None, help="Optional checkpoint JSON to fine-tune from.")
-    parser.add_argument("--loss", choices=("swl", "hybrid", "gram"), default="swl", help="VGG distribution loss (default: pure SWL).")
+    parser.add_argument("--loss", choices=("swl", "hybrid", "gram"), default="hybrid", help="VGG distribution loss (default: hybrid SWL + Gram).")
+    parser.add_argument("--training-mode", choices=("bounded-float", "qat"), default="bounded-float",
+                        help="Training quantization mode (default: bounded-float; qat uses --qat-warmup).")
     parser.add_argument("--vgg-layer-weights", type=parse_vgg_layer_weights, default=DEFAULT_VGG_LAYER_WEIGHTS,
                         metavar="W1,W2,W3,W4,W5", help="Weights for conv1_1 through conv5_1 (default: 0.5,1,1.5,1.5,1.5).")
     parser.add_argument("--vgg-padding", choices=("circular", "reflect"), default="circular",
@@ -810,7 +812,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 # Shared CLI/API validation. The API never accepts arbitrary output paths.
-TRAINING_PARAMS = ("backbone", "vgg_weights", "loss", "steps", "size", "batch_size", "pool_size",
+TRAINING_PARAMS = ("backbone", "vgg_weights", "loss", "training_mode", "steps", "size", "batch_size", "pool_size",
                    "lr", "unroll_min", "unroll_max", "qat_warmup", "avg_pool", "name", "seed",
                    "projections", "val_interval", "preview_interval", "aspect_mode",
                    "vgg_layer_weights", "vgg_padding", "rgb_overflow_weight", "rgb_mean_weight")
@@ -836,7 +838,8 @@ def validate_training_args(args) -> None:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not (0 <= value < 1 if key == "qat_warmup" else 0 < value < 1):
             raise ValueError(f"{key} must be finite and {'in [0, 1)' if key == 'qat_warmup' else 'between 0 and 1'}.")
     for key, choices in (("backbone", VGG_TAP_INDICES), ("vgg_weights", ("default", "none")),
-                         ("loss", ("swl", "hybrid", "gram")), ("aspect_mode", ("crop", "stretch"))):
+                         ("loss", ("swl", "hybrid", "gram")), ("training_mode", ("bounded-float", "qat")),
+                         ("aspect_mode", ("crop", "stretch"))):
         if getattr(args, key) not in choices:
             raise ValueError(f"Invalid {key}; choose from {', '.join(choices)}.")
     if type(args.avg_pool) is not bool:
@@ -888,7 +891,7 @@ def train(args, device: torch.device, *, target_rgb=None, warm_checkpoint=None,
     started = time.perf_counter()
     for step in range(1, args.steps + 1):
         step_started = time.perf_counter()
-        strength = qat_strength(step, args.steps, args.qat_warmup)
+        strength = 0.0 if args.training_mode == "bounded-float" else qat_strength(step, args.steps, args.qat_warmup)
         phase = "float" if strength == 0 else ("quantized" if strength == 1 else "ramp")
         if previous_phase is not None and phase != previous_phase:
             pool.zero_()  # Pool states from a different quantization regime are stale.
@@ -963,6 +966,8 @@ def train(args, device: torch.device, *, target_rgb=None, warm_checkpoint=None,
                     "rgb_decode": "runtime-native-with-highlight-compression", "best_source": best_kind,
                     "target_file": str(args.target) if args.target else None, "training_seed": args.seed,
                     "vgg_weights": args.vgg_weights,
+                    "training_mode": args.training_mode,
+                    "effective_qat_strength": 0.0 if args.training_mode == "bounded-float" else "scheduled",
                     "vgg_layer_weights": list(args.vgg_layer_weights), "vgg_padding": args.vgg_padding,
                     "rgb_overflow_weight": args.rgb_overflow_weight, "rgb_mean_weight": args.rgb_mean_weight,
                     "validation_size": STARTUP_GRID_SIZE,
@@ -992,6 +997,7 @@ def train(args, device: torch.device, *, target_rgb=None, warm_checkpoint=None,
                  "val_loss": best_val, "best_source": best_kind, "best_step": best_step,
                  "collapsed": best_score[0] if best_score else None, "lr": lr_now,
                  "qat_active": strength >= 1, "qat_strength": strength,
+                 "training_mode": args.training_mode,
                  "layer_losses": {name: float(value.item()) for name, value in layer_terms.items()},
                  "history": history, "previews": previews}
         if weights is not None:
@@ -1053,6 +1059,7 @@ class Workbench:
         return {"state": "idle", "error": None, "step": 0, "total_steps": 0, "ms_per_step": None,
                 "eta_seconds": None, "train_loss": None, "val_loss": None, "best_source": None,
                 "best_step": 0, "collapsed": None, "lr": None, "qat_active": False, "qat_strength": 0,
+                "training_mode": "bounded-float",
                 "layer_losses": {}, "weight_stats": {}, "history": [], "previews": {}}
 
     def snapshot(self):
@@ -1682,13 +1689,18 @@ WORKBENCH_HTML = r'''<!doctype html>
               <label
                 >Loss<select id="loss">
                   <option value="swl">SWL</option>
-                  <option value="hybrid">SWL + Gram</option>
+                  <option value="hybrid" selected>SWL + Gram</option>
                   <option value="gram">Gram</option>
                 </select></label
               ><label
                 >Backbone<select id="backbone">
                   <option>vgg16</option>
                   <option>vgg19</option>
+                </select></label
+              ><label class="wide"
+                >Training mode<select id="training_mode">
+                  <option value="bounded-float" selected>Bounded float (quantized export)</option>
+                  <option value="qat">QAT ramp</option>
                 </select></label
               >
               <label
@@ -1996,7 +2008,7 @@ WORKBENCH_HTML = r'''<!doctype html>
       function params() {
         const p = {};
         for (const key of numeric) p[key] = Number($(key).value);
-        for (const key of ["loss", "backbone", "aspect_mode", "vgg_weights", "vgg_padding", "vgg_layer_weights"])
+        for (const key of ["loss", "backbone", "training_mode", "aspect_mode", "vgg_weights", "vgg_padding", "vgg_layer_weights"])
           p[key] = $(key).value;
         p.avg_pool = $("avg_pool").checked;
         p.name = $("name").value || null;
@@ -2363,8 +2375,10 @@ WORKBENCH_HTML = r'''<!doctype html>
             ? "Best validation: —"
             : `Best ${status.best_source} · step ${status.best_step} · loss ${status.val_loss.toFixed(5)}`;
         $("qat").textContent =
-          "Quantization: " +
-          (status.step ? Math.round(status.qat_strength * 100) + "%" : "—");
+          status.training_mode === "bounded-float"
+            ? "Training: Bounded float"
+            : "Quantization: " +
+              (status.step ? Math.round(status.qat_strength * 100) + "%" : "—");
         $("structure").textContent =
           status.collapsed === true
             ? "Low spatial structure"

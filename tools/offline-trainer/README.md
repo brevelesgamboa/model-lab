@@ -124,7 +124,8 @@ Preview and download behavior:
 | `--batch-size` | `4` |
 | `--lr` | `0.002` |
 | `--seed` | `20261006` |
-| `--loss` | `swl` |
+| `--loss` | `hybrid` |
+| `--training-mode` | `bounded-float` |
 | `--avg-pool` | Enabled |
 | `--projections` | `128` |
 | `--qat-warmup` | `0.25` |
@@ -195,10 +196,14 @@ Preview and download behavior:
 - Larger batches reset their first pool state every training step.
 - Batches containing one sample reset every 16 training steps.
 - Periodic damage trains recovery.
+- `--training-mode bounded-float` runs continuous updates with active weight, activation, and state clamps.
+- `--training-mode qat` enables the warmup and quantized training schedule.
+- `--qat-warmup` applies when `--training-mode qat` is selected.
+- Bounded float mode keeps one training phase and preserves pool history.
 - QAT uses float updates during the first half of warmup.
 - Quantization increases during the second half.
 - Full quantization follows warmup.
-- `--qat-warmup 0` enables full quantization immediately.
+- `--qat-warmup 0` enables full quantization immediately in QAT mode.
 - Pool states reset when quantization phases change.
 - Every validation and export uses full quantization.
 
@@ -248,7 +253,8 @@ Preview and download behavior:
   "crop": { "x": 0.1, "y": 0.1, "size": 0.75 },
   "params": {
     "backbone": "vgg16",
-    "loss": "swl",
+    "loss": "hybrid",
+    "training_mode": "bounded-float",
     "steps": 2500,
     "size": 128,
     "batch_size": 4,

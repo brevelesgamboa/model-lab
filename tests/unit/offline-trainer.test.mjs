@@ -368,6 +368,8 @@ print(json.dumps({"mask": mask.reshape(-1).tolist(), "pyBytes": py_bytes.reshape
   assert.equal(model.name, "Offline Parity Test");
   assert.equal(exported.source.quantization, "RGBA8-STE");
   assert.equal(exported.source.objective, "offline-pytorch-vgg16-swl");
+  assert.equal(exported.source.training_mode, "bounded-float");
+  assert.equal(exported.source.effective_qat_strength, 0);
   assert.equal(exported.source.avg_pool, true);
   assert.equal(exported.source.qat_warmup, 0.5);
   assert.deepEqual(exported.source.crop, [0, 0, 0.75]);
@@ -443,9 +445,18 @@ import train_texture_nca as m
 
 args = m.parse_args([])
 m.validate_training_args(args)
+assert args.loss == "hybrid" and args.training_mode == "bounded-float"
 assert args.vgg_layer_weights == (.5, 1, 1.5, 1.5, 1.5)
 assert args.vgg_padding == "circular"
 assert args.rgb_overflow_weight == 0 and args.rgb_mean_weight == 0
+invalid_mode = m.parse_args([])
+invalid_mode.training_mode = "invalid"
+try:
+    m.validate_training_args(invalid_mode)
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted invalid training_mode")
 assert m.parse_vgg_layer_weights("1,2,0,0,0") == (1, 2, 0, 0, 0)
 for value in ("1,2", "0,0,0,0,0", "1,-1,1,1,0", "1,nan,1,1,0",
               "1,inf,1,1,0", [True, 1, 1, 1, 0], {}, None):
@@ -624,7 +635,7 @@ for batch_size in (1, 2):
         return "data:image/png;base64,test"
     args = m.parse_args(["--steps", "31", "--size", "16", "--pool-size", str(batch_size),
                          "--batch-size", str(batch_size), "--unroll-min", "1", "--unroll-max", "1",
-                         "--preview-interval", "1", "--qat-warmup", "0"])
+                         "--preview-interval", "1", "--training-mode", "qat", "--qat-warmup", "0"])
     with patch.object(m, "VggStyleLoss", Style), \\
          patch.object(m.TextureNcaModel, "forward_step", forward), \\
          patch.object(m, "evaluate_quantized_candidate", evaluate), \\
@@ -740,7 +751,8 @@ test(
     ]) {
       assert.ok(Object.hasOwn(info, key), key);
     }
-    assert.equal(info.defaults.loss, "swl");
+    assert.equal(info.defaults.loss, "hybrid");
+    assert.equal(info.defaults.training_mode, "bounded-float");
     assert.equal(info.defaults.avg_pool, true);
     assert.equal(info.defaults.unroll_max, 96);
     assert.deepEqual(info.defaults.vgg_layer_weights, [0.5, 1, 1.5, 1.5, 1.5]);
@@ -748,6 +760,7 @@ test(
     assert.equal(info.defaults.rgb_overflow_weight, 0);
     assert.equal(info.defaults.rgb_mean_weight, 0);
     for (const id of [
+      "training_mode",
       "vgg_layer_weights",
       "vgg_padding",
       "rgb_overflow_weight",
@@ -926,6 +939,8 @@ test(
     const checkpoint = await download.json();
     assert.equal(validateCheckpoint(checkpoint).name, "UI Export Test");
     assert.equal(checkpoint.source.quantization, "RGBA8-STE");
+    assert.equal(checkpoint.source.training_mode, "bounded-float");
+    assert.equal(checkpoint.source.effective_qat_strength, 0);
     assert.deepEqual(checkpoint.source.vgg_layer_weights, [1, 1, 1, 1, 0]);
     assert.equal(checkpoint.source.vgg_padding, "reflect");
     assert.equal(checkpoint.source.rgb_mean_weight, 0.1);
