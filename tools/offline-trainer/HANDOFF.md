@@ -2,23 +2,39 @@
 
 Delete this file before merging `fix/offline-trainer-texture-quality` into `main`.
 
-## Current state
+## Resume on your laptop
+
+```sh
+git fetch origin
+git checkout fix/offline-trainer-texture-quality
+npm ci
+npm run build
+npm test
+```
 
 - `main` stays unchanged at `2453c8e`.
 - PR #22 uses branch `feat/offline-trainer-vgg-fixes-and-debug-ui` at `489309c`.
 - PR #22 URL: `https://github.com/brevelesgamboa/model-lab/pull/22`.
-- This branch (`fix/offline-trainer-texture-quality`) builds on `489309c`.
-- `tools/offline-trainer/train_texture_nca.py` now defaults to `--training-mode bounded-float` and `--loss hybrid`.
+- This branch (`fix/offline-trainer-texture-quality`) starts from `489309c`.
+- No active training processes remain running on the desktop host.
+- Stale worktree `/tmp/nca-tile-test/pr22-worktree` can be pruned later with `git worktree prune`.
+
+## What is saved on this branch
+
+- `tools/offline-trainer/train_texture_nca.py` defaults to `--training-mode bounded-float` and `--loss hybrid`.
 - Bounded float mode keeps weight, activation, and state clamps active during training.
-- Every validation and export still uses full uint8 quantization.
-- Pool history stays intact across the whole run in bounded float mode.
-- `--training-mode qat` preserves the previous warmup and quantized schedule.
+- Every validation and export uses full uint8 quantization.
+- Pool history stays continuous across bounded float runs.
+- `--training-mode qat` keeps the previous warmup and quantized schedule.
 - `--vgg-layer-weights`, `--vgg-padding`, `--rgb-overflow-weight`, and `--rgb-mean-weight` remain available.
 - Defaults stay `0.5,1,1.5,1.5,1.5`, `circular`, `0`, and `0`.
-- `npm run build` passed and `dist/assets/downloads/train_texture_nca.py` matches the source.
+- `tools/offline-trainer/README.md` documents every flag and JSON API field.
+- `tests/unit/offline-trainer.test.mjs` covers validation, padding, gradients, and API defaults.
+- `tests/browser/views.spec.mjs` checks the four new controls in the optional `--ui` test.
+- `npm run build` passed and `dist/assets/downloads/train_texture_nca.py` matches source.
 - All 308 unit tests passed with zero failures and zero skips.
 
-## Desktop RX 6700 XT ablation results (`cracked-0122.png`, 2,500 steps)
+## Desktop RX 6700 XT results (`cracked-0122.png`, 2,500 steps)
 
 All runs used `128x128`, seed `20261006`, batch `4`, pool `256`, unroll `32..64`, and VGG16 AvgPool.
 Evaluation used three rollout seeds, `96` steps, and layer weights `0.5,1,1.5,1.5,1.5`.
@@ -35,40 +51,79 @@ Evaluation used three rollout seeds, `96` steps, and layer weights `0.5,1,1.5,1.
 | `final-confirm` (default CLI) | `hybrid` | `4,2` | bounded-float | `0.0379` | `0.0046` | `0.0076` | `0.0164` | `0.0375` | `0.0911` | `0.0806` | `0.0682` |
 
 - `C-bounded-float` finished in `998.9s` (`16.6 min`).
-- `final-confirm` ran the production CLI defaults directly in `16.6 min`.
+- `final-confirm` ran production CLI defaults directly in `16.6 min`.
 - `final-confirm` passed `validateCheckpoint()` with `training_mode: "bounded-float"` and `effective_qat_strength: 0`.
 - Both bounded-float runs produced sharp closed cracks across all three rollout seeds.
 - Both bounded-float runs beat the shipped Distill model on every VGG layer.
-- `D-propagation` (QAT mode) was stopped early after `C-bounded-float` solved the bottleneck.
-
-## Remaining polish notes
-
+- `D-propagation` (QAT mode) stopped early after `C-bounded-float` beat QAT by nearly `9x`.
 - `final-confirm` anisotropy measured `0.0682` (target `0.0166`, shipped `0.0349`).
 - A few crack borders show slight green and magenta fringing at `2,500` steps.
 - `C-bounded-float` mean RGB matched closely (`0.507, 0.524, 0.540` vs `0.505, 0.516, 0.520`).
-- `final-confirm` mean RGB ran slightly bright (`0.541, 0.553, 0.572`).
-- Desktop GPU outputs remain under host `/tmp/nca-tile-test/ablation/` and `/tmp/nca-tile-test/final-confirm/`.
+- `final-confirm` mean RGB ran brighter (`0.541, 0.553, 0.572`).
 
-## Next steps when back on desktop or laptop
+## PR #22 CI status at `489309c` (run `50538632907`)
 
-1. Check PR #22 GitHub Actions status and merge PR #22 when green.
-2. On laptop (no GPU): review code, docs, and run `npm test`.
-3. On desktop GPU: test `5,000` to `10,000` steps with bounded-float mode to lower anisotropy under `0.05`.
-4. Test a small `--rgb-mean-weight` or `--rgb-overflow-weight` to reduce crack border tinting.
-5. Import `/tmp/nca-tile-test/final-confirm/checkpoint.json` into Lab via `Import Checkpoint JSON`.
-6. Test bounded-float defaults on a custom photo or seamless tile.
-7. Delete `tools/offline-trainer/HANDOFF.md` before merging into `main`.
+- `Static checks, build, and unit tests`: PASS.
+- `Offline trainer backend`: PASS.
+- `Browser tests (3/4)`: PASS (protected-byte rescue test now passes).
+- `Browser tests (1/4)`: FAIL (2 tests).
+  - `tests/browser/geometry-integration.spec.mjs:97`: got `4`, expected `<= 1`.
+  - `tests/browser/inception-ui.spec.mjs:3`: timed out at octave `2/3` (`COMPLETE` pending).
+- `Browser tests (2/4)`: FAIL (4 tests).
+  - `tests/browser/neural-growth-ui.spec.mjs:703`: expected `15` controls, received `16`.
+  - `tests/browser/neural-growth-ui.spec.mjs:830`: pointer coordinate check received `+5`.
+  - `tests/browser/neural-growth-ui.spec.mjs:1253`: viewport timeout (`45000ms`).
+  - `tests/browser/neural-growth-ui.spec.mjs:1629`: brush pattern parity check failed (`+52` diff).
+- `Browser tests (4/4)`: FAIL (1 test).
+  - `tests/browser/views.spec.mjs:131`: `#trainer-continue` stayed disabled after stop.
+
+## What else needs work (laptop safe, no GPU required)
+
+1. Fix `neural-growth-ui.spec.mjs:1629` after PR #22 changed soft freeze/unfreeze to solid circles.
+2. Fix `views.spec.mjs:131` so `#trainer-continue` reliably enables after stop in CI.
+3. Update `neural-growth-ui.spec.mjs:703` expected control count (`15` vs `16`).
+4. Check `geometry-integration.spec.mjs:97` (`4` vs `<= 1`) and `neural-growth-ui.spec.mjs:830` (`+5`).
+5. Relax or investigate CI timeouts in `inception-ui.spec.mjs:3` and `neural-growth-ui.spec.mjs:1253`.
+6. Re-run the optional workbench test in `views.spec.mjs` to cover `training_mode`.
+7. Check `README.md` and `ROADMAP.md` for stale sections from Nov 24 to Dec 19 work.
+8. Add Texture Trainer, `--ui` workbench, rewind brush, photo seeding, and vitality HUD to `ROADMAP.md`.
+9. Verify saved-run roundtrip for rewind brush, photo anchor, and `low/mid/high` audio presets.
+10. Audit and prune old merged local branches (`feature/cortical-dream-dome`, `feature/dream-guidance-quality`, `phase-4-visual-fidelity`, `neural-growth-training`).
+11. Keep `tools/offline-trainer/HANDOFF.md` until ready, then delete it before merging into `main`.
+
+## Desktop-only local work (needs RX 6700 XT later)
+
+1. Back up `/tmp/nca-tile-test/final-confirm/checkpoint.json` before rebooting (it lives in `/tmp`).
+2. Back up `/tmp/nca-tile-test/ablation/C-bounded-float/final-quantized.json` and `evaluate.py` if needed.
+3. Run `5,000` to `10,000` bounded-float steps on `cracked-0122.png` to lower anisotropy under `0.05`.
+4. Test small `--rgb-mean-weight` or `--rgb-overflow-weight` values to reduce crack border tinting.
+5. Retest `cracked_0127.jpg` with `bounded-float` and `reflect` padding.
+6. Test `bounded-float` defaults on a custom seamless photo or texture.
+7. Import `/tmp/nca-tile-test/final-confirm/checkpoint.json` into Lab via `Import Checkpoint JSON`.
+
+## Local files absent from git
+
+- `models/inpainting/migan_pipeline_v2.onnx` (`28 MB`, gitignored optional model).
+- Desktop `/tmp/nca-tile-test/` (contains `final-confirm/`, `ablation/`, `evaluate.py`, and comparison PNGs).
+- `dist/` (rebuilt by `npm run build`).
+- `test-results/` (temporary Playwright outputs).
 
 ## Useful commands
 
 ```sh
+# Pull and check unit tests on laptop
 git fetch origin
 git checkout fix/offline-trainer-texture-quality
 npm ci && npm run build && npm test
 
-# Default bounded-float + hybrid ROCm training (RX 6700 XT)
+# Optional workbench Playwright test on CPU
+python3 tools/offline-trainer/train_texture_nca.py --ui --device cpu --no-browser --port 7860
+OFFLINE_TRAINER_UI_URL=http://127.0.0.1:7860 \
+  npm run test:browser -- tests/browser/views.spec.mjs --grep 'local workbench'
+
+# Default bounded-float + hybrid ROCm training (desktop RX 6700 XT)
 python3 tools/offline-trainer/train_texture_nca.py \
   --target models/neural-growth/previews/cracked-0122.png \
   --out /tmp/cracked-bounded-float.json \
-  --steps 2500 --device rocm --amd-gfx-override 10.3.0
+  --steps 5000 --device rocm --amd-gfx-override 10.3.0
 ```
