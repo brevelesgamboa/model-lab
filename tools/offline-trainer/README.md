@@ -134,6 +134,10 @@ Preview and download behavior:
 | `--preview-interval` | `25` |
 | `--aspect-mode` | `crop` |
 | `--vgg-weights` | `default` |
+| `--vgg-layer-weights` | `0.5,1,1.5,1.5,1.5` |
+| `--vgg-padding` | `circular` |
+| `--rgb-overflow-weight` | `0` |
+| `--rgb-mean-weight` | `0` |
 
 - `--backbone vgg19` selects VGG19.
 - `--preview-dir ./previews` saves PNG snapshots.
@@ -146,9 +150,14 @@ Preview and download behavior:
 - `hybrid` adds Gram loss with weight `0.5`.
 - `gram` uses Gram loss alone.
 - `--no-avg-pool` selects MaxPool.
-- VGG features follow ReLU at `conv1_1` through `conv5_1`.
+- VGG features follow ReLU at the selected layers.
 - Each layer uses target RMS normalization.
 - Layer weights normalize before aggregation.
+- `--vgg-layer-weights` sets weights from `conv1_1` through `conv5_1`.
+- Supply five finite, nonnegative numbers separated by commas.
+- At least one weight must exceed zero.
+- Zero weights disable their layer losses.
+- Feature extraction stops after the deepest active layer.
 
 | Layer | Weight |
 | --- | --- |
@@ -157,6 +166,19 @@ Preview and download behavior:
 | `conv3_1` | `1.5` |
 | `conv4_1` | `1.5` |
 | `conv5_1` | `1.5` |
+
+- `--vgg-padding circular` wraps the VGG input around its edges.
+- `--vgg-padding reflect` mirrors the VGG input at its edges.
+- Both modes apply equal padding to targets and training images.
+- Reflection supports padding wider than the original image.
+- NCA state updates keep their existing browser behavior.
+- `--rgb-overflow-weight` penalizes raw RGB values outside zero and one.
+- This penalty preserves inward gradients when display clamping blocks them.
+- `--rgb-mean-weight` penalizes each sample's mean color error.
+- Its default value of zero disables that penalty.
+- Both RGB weights default to zero.
+- Both RGB weights must be finite and nonnegative.
+- Exports record these loss settings in `source`.
 
 - Training draws new SWL projections.
 - Validation uses fixed projections without reseeding training randomness.
@@ -232,7 +254,11 @@ Preview and download behavior:
     "batch_size": 4,
     "pool_size": 256,
     "qat_warmup": 0.25,
-    "avg_pool": true
+    "avg_pool": true,
+    "vgg_layer_weights": [0.5, 1, 1.5, 1.5, 1.5],
+    "vgg_padding": "circular",
+    "rgb_overflow_weight": 0,
+    "rgb_mean_weight": 0
   },
   "warm_start": null
 }
@@ -248,6 +274,22 @@ npm test
 - CPU CI tests use cached pip downloads.
 - Smoke tests use random VGG weights.
 - Texture quality checks require pretrained VGG weights.
+- CI checks the Python API and exported checkpoint parity.
+- Browser workbench checks use an optional local Python server.
+
+Start the server in one terminal:
+
+```sh
+python tools/offline-trainer/train_texture_nca.py \
+  --ui --device cpu --no-browser --port 7860
+```
+
+Run the browser check in another terminal:
+
+```sh
+OFFLINE_TRAINER_UI_URL=http://127.0.0.1:7860 \
+  npm run test:browser -- tests/browser/views.spec.mjs --grep 'local workbench'
+```
 
 ## Previous cracked texture comparison
 

@@ -296,7 +296,7 @@ rng = np.random.RandomState(19)
 Image.fromarray(rng.randint(0, 255, (48, 48, 3), dtype=np.uint8)).save(${JSON.stringify(targetPath)})
 style_probe = m.VggStyleLoss(m.load_target_image(${JSON.stringify(targetPath)}, 32), device=torch.device("cpu"), vgg_weights="none")
 assert sum(isinstance(layer, torch.nn.AvgPool2d) for layer in style_probe.vgg) == 4
-assert all(isinstance(style_probe.vgg[i], torch.nn.ReLU) for i in m.VGG_TAP_INDICES["vgg16"])
+assert all(isinstance(style_probe.vgg[i], torch.nn.ReLU) for i in style_probe.taps)
 for mode in ("swl", "hybrid", "gram"):
     style_probe.loss_mode = mode
     pred = torch.zeros((1, 3, 32, 32), requires_grad=True)
@@ -304,6 +304,7 @@ for mode in ("swl", "hybrid", "gram"):
     value, layers = style_probe.style_loss(pred, random_roll=False, return_layers=True)
     assert torch.equal(torch.random.get_rng_state(), rng_before), "validation must not change training RNG"
     assert torch.isfinite(value) and len(layers) == 5
+    assert layers["conv5_1"].item() > 0
     assert abs(sum(float(v) for v in layers.values()) - value.item()) < 1e-5
     value.backward()
     assert torch.isfinite(pred.grad).all()
@@ -322,6 +323,10 @@ assert m.main([
     "--loss", "swl",
     "--avg-pool",
     "--qat-warmup", "0.5",
+    "--vgg-layer-weights", "1,2,1,0,0",
+    "--vgg-padding", "reflect",
+    "--rgb-overflow-weight", "0.02",
+    "--rgb-mean-weight", "0.1",
     "--crop", "0,0,0.75",
     "--device", "cpu",
 ]) == 0
@@ -366,6 +371,10 @@ print(json.dumps({"mask": mask.reshape(-1).tolist(), "pyBytes": py_bytes.reshape
   assert.equal(exported.source.avg_pool, true);
   assert.equal(exported.source.qat_warmup, 0.5);
   assert.deepEqual(exported.source.crop, [0, 0, 0.75]);
+  assert.deepEqual(exported.source.vgg_layer_weights, [1, 2, 1, 0, 0]);
+  assert.equal(exported.source.vgg_padding, "reflect");
+  assert.equal(exported.source.rgb_overflow_weight, 0.02);
+  assert.equal(exported.source.rgb_mean_weight, 0.1);
   const binaryMask = Uint8Array.from(mask);
   const jsNext = referenceStep(
     createInitialState(16, 1),
@@ -408,6 +417,156 @@ print(json.dumps({"mask": mask.reshape(-1).tolist(), "pyBytes": py_bytes.reshape
       );
     }
   }
+});
+
+test("texture quality options validate settings and preserve useful RGB gradients", (t) => {
+  const probe = spawnSync(
+    python,
+    ["-B", "-c", "import torch, torchvision, PIL, numpy"],
+    {
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  if (probe.status !== 0) {
+    t.skip("PyTorch/torchvision not installed in this environment");
+    return;
+  }
+  const runner = `
+import sys
+from unittest.mock import patch
+import numpy as np
+import torch
+import torch.nn.functional as F
+sys.path.insert(0, ${JSON.stringify(path.dirname(scriptPath))})
+import train_texture_nca as m
+
+args = m.parse_args([])
+m.validate_training_args(args)
+assert args.vgg_layer_weights == (.5, 1, 1.5, 1.5, 1.5)
+assert args.vgg_padding == "circular"
+assert args.rgb_overflow_weight == 0 and args.rgb_mean_weight == 0
+assert m.parse_vgg_layer_weights("1,2,0,0,0") == (1, 2, 0, 0, 0)
+for value in ("1,2", "0,0,0,0,0", "1,-1,1,1,0", "1,nan,1,1,0",
+              "1,inf,1,1,0", [True, 1, 1, 1, 0], {}, None):
+    try:
+        m.parse_vgg_layer_weights(value)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"accepted invalid layer weights: {value}")
+assert m.parse_vgg_layer_weights([1e308] * 5) == (1e308,) * 5
+for key in ("rgb_overflow_weight", "rgb_mean_weight"):
+    for value in (-.1, float("nan"), float("inf"), True, "0.1", None):
+        invalid = m.parse_args([])
+        setattr(invalid, key, value)
+        try:
+            m.validate_training_args(invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted invalid {key}: {value}")
+for mode in ("edge", None):
+    invalid = m.parse_args([])
+    invalid.vgg_padding = mode
+    try:
+        m.validate_training_args(invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted invalid padding")
+
+small = torch.arange(12, dtype=torch.float32).reshape(1, 1, 3, 4)
+for mode in ("circular", "reflect"):
+    torch.testing.assert_close(m.pad_vgg_input(small, 1, mode), F.pad(small, (1, 1, 1, 1), mode=mode))
+wide = torch.randn(1, 3, 16, 24, requires_grad=True)
+padded = m.pad_vgg_input(wide, 16, "reflect")
+expected = np.pad(wide.detach().numpy(), ((0, 0), (0, 0), (16, 16), (16, 16)), mode="reflect")
+np.testing.assert_array_equal(padded.detach().numpy(), expected)
+padded.sum().backward()
+assert torch.isfinite(wide.grad).all() and torch.all(wide.grad > 0)
+
+torch.manual_seed(19)
+target = torch.rand(1, 3, 16, 24) * 2 - 1
+for mode in ("circular", "reflect"):
+    with patch.object(m, "pad_vgg_input", wraps=m.pad_vgg_input) as padding:
+        style = m.VggStyleLoss(target, device=torch.device("cpu"), vgg_weights="none",
+                               padding_mode=mode, projections=8, layer_weights=(1, 1, 1, 1, 0))
+        assert style.layer_indices == (0, 1, 2, 3)
+        assert max(style.taps) == m.VGG_TAP_INDICES["vgg16"][3]
+        assert len(style.vgg) == max(style.taps) + 1
+        pred = torch.zeros((2, 3, 32, 40), requires_grad=True)
+        value, terms = style.style_loss(pred, random_roll=False, return_layers=True)
+        assert len(terms) == 5 and terms["conv5_1"].item() == 0
+        value.backward()
+        assert torch.isfinite(pred.grad).all() and pred.grad.abs().sum() > 0
+        assert all(parameter.grad is None for parameter in style.vgg.parameters())
+        assert padding.call_count == 2
+        assert all(call.args[2] == mode for call in padding.call_args_list)
+    expected_gradient = pred.grad.clone()
+    for weights in ((1e308, 1e308, 1e308, 1e308, 0),
+                    (1e-320, 1e-320, 1e-320, 1e-320, 0)):
+        style.layer_weights = m.parse_vgg_layer_weights(weights)
+        pred.grad = None
+        scaled = style.style_loss(pred, random_roll=False)
+        scaled.backward()
+        torch.testing.assert_close(scaled, value.detach())
+        torch.testing.assert_close(pred.grad, expected_gradient)
+    del style
+style = m.VggStyleLoss(target, device=torch.device("cpu"), vgg_weights="none",
+                       layer_weights=(0, 0, 1, 0, 0), projections=8)
+assert style.layer_indices == (2,) and len(style.target_feats) == 1
+pred = torch.zeros((1, 3, 16, 24), requires_grad=True)
+value, terms = style.style_loss(pred, random_roll=False, return_layers=True)
+assert value.item() > 0 and terms["conv3_1"].item() == value.item()
+assert all(term.item() == 0 for name, term in terms.items() if name != "conv3_1")
+value.backward()
+assert pred.grad.abs().sum() > 0
+for weight in (1e308, 1e-320):
+    style.layer_weights = m.parse_vgg_layer_weights([0, 0, weight, 0, 0])
+    scaled = style.style_loss(pred.detach(), random_roll=False)
+    torch.testing.assert_close(scaled, value.detach())
+del style
+style = m.VggStyleLoss(target, device=torch.device("cpu"), vgg_weights="none",
+                       layer_weights=(0, 0, 0, 0, 1), projections=8)
+assert style.layer_indices == (4,) and max(style.taps) == m.VGG_TAP_INDICES["vgg16"][4]
+pred = torch.zeros((1, 3, 32, 40), requires_grad=True)
+value, terms = style.style_loss(pred, random_roll=False, return_layers=True)
+assert value.item() > 0 and terms["conv5_1"].item() == value.item()
+assert all(term.item() == 0 for name, term in terms.items() if name != "conv5_1")
+value.backward()
+assert torch.isfinite(pred.grad).all() and pred.grad.abs().sum() > 0
+del style
+
+valid_rgb = torch.tensor([0., .5, 1.], requires_grad=True)
+loss = m.rgb_overflow_loss(valid_rgb)
+loss.backward()
+assert loss.item() == 0 and torch.count_nonzero(valid_rgb.grad) == 0
+invalid_rgb = torch.tensor([-.5, 1.5], requires_grad=True)
+m.rgb_overflow_loss(invalid_rgb).backward()
+assert invalid_rgb.grad[0] < 0 and invalid_rgb.grad[1] > 0
+state = torch.full((1, 12, 16, 16), -4., requires_grad=True)
+m.native_rgb(state).sum().backward()
+assert torch.count_nonzero(state.grad) == 0
+state.grad = None
+m.rgb_overflow_loss(state[:, :3] * .5 + .5).backward()
+assert torch.all(state.grad[:, :3] < 0)
+assert torch.count_nonzero(state.grad[:, 3:]) == 0
+colors = torch.stack((torch.zeros(3, 4, 4), torch.ones(3, 4, 4))).requires_grad_()
+mean_loss = m.rgb_mean_loss(colors, torch.full((1, 3, 8, 8), .5))
+assert mean_loss.item() == .25
+mean_loss.backward()
+assert torch.all(colors.grad[0] < 0) and torch.all(colors.grad[1] > 0)
+assert m.rgb_mean_loss(torch.full((1, 3, 4, 4), .5), torch.full((1, 3, 8, 8), .5)).item() == 0
+print("quality settings and gradient checks OK")
+`;
+  const run = spawnSync(python, ["-B", "-c", runner], {
+    encoding: "utf8",
+    env: { ...process.env, OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1" },
+    timeout: 120_000,
+  });
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  assert.match(run.stdout, /quality settings and gradient checks OK/);
 });
 
 async function waitForCondition(condition, timeout = 30_000) {
@@ -584,6 +743,18 @@ test(
     assert.equal(info.defaults.loss, "swl");
     assert.equal(info.defaults.avg_pool, true);
     assert.equal(info.defaults.unroll_max, 96);
+    assert.deepEqual(info.defaults.vgg_layer_weights, [0.5, 1, 1.5, 1.5, 1.5]);
+    assert.equal(info.defaults.vgg_padding, "circular");
+    assert.equal(info.defaults.rgb_overflow_weight, 0);
+    assert.equal(info.defaults.rgb_mean_weight, 0);
+    for (const id of [
+      "vgg_layer_weights",
+      "vgg_padding",
+      "rgb_overflow_weight",
+      "rgb_mean_weight",
+    ]) {
+      assert.ok(html.includes(`id="${id}"`));
+    }
     const idle = await (await fetch(`${base}/api/status`)).json();
     assert.equal(idle.state, "idle");
     assert.deepEqual(idle.history, []);
@@ -667,6 +838,10 @@ test(
         qat_warmup: 0.25,
         preview_interval: 1,
         name: "UI Export Test",
+        vgg_layer_weights: [1, 1, 1, 1, 0],
+        vgg_padding: "reflect",
+        rgb_overflow_weight: 0.02,
+        rgb_mean_weight: 0.1,
       },
       warm_start: JSON.parse(
         await readFile(
@@ -751,6 +926,10 @@ test(
     const checkpoint = await download.json();
     assert.equal(validateCheckpoint(checkpoint).name, "UI Export Test");
     assert.equal(checkpoint.source.quantization, "RGBA8-STE");
+    assert.deepEqual(checkpoint.source.vgg_layer_weights, [1, 1, 1, 1, 0]);
+    assert.equal(checkpoint.source.vgg_padding, "reflect");
+    assert.equal(checkpoint.source.rgb_mean_weight, 0.1);
+    assert.equal(checkpoint.source.rgb_overflow_weight, 0.02);
     assert.equal(
       checkpoint.source.validation_size,
       checkpoint.startup.gridSize,

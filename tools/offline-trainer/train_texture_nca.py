@@ -450,6 +450,43 @@ def sliced_optimal_transport_loss(
 
 
 VGG_LAYER_NAMES = ("conv1_1", "conv2_1", "conv3_1", "conv4_1", "conv5_1")
+DEFAULT_VGG_LAYER_WEIGHTS = (0.5, 1.0, 1.5, 1.5, 1.5)
+
+
+def parse_vgg_layer_weights(value) -> Tuple[float, ...]:
+    """Read five finite, nonnegative layer weights with a positive value."""
+    parts = value.split(",") if isinstance(value, str) else value
+    try:
+        if not isinstance(parts, (list, tuple)) or len(parts) != 5:
+            raise ValueError
+        if any(isinstance(part, bool) for part in parts):
+            raise ValueError
+        weights = tuple(float(part) for part in parts)
+        if (not all(math.isfinite(weight) and weight >= 0 for weight in weights)
+                or not any(weight > 0 for weight in weights)):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("VGG layer weights require five finite, nonnegative values and one positive value.") from None
+    return weights
+
+
+def pad_vgg_input(x: torch.Tensor, pad: int, mode: str) -> torch.Tensor:
+    """Pad VGG inputs while preserving gradients at repeated boundary pixels."""
+    if mode not in ("circular", "reflect"):
+        raise ValueError("VGG padding must be circular or reflect.")
+    if pad <= 0:
+        return x
+    if mode == "circular":
+        return periodic_pad2d(x, pad)
+    height, width = x.shape[-2:]
+    if min(height, width) < 2:
+        raise ValueError("Reflect padding requires at least two pixels per axis.")
+    indices = []
+    for length in (height, width):
+        period = 2 * (length - 1)
+        position = torch.arange(-pad, length + pad, device=x.device).remainder(period)
+        indices.append(torch.minimum(position, period - position))
+    return x.index_select(-2, indices[0]).index_select(-1, indices[1])
 
 
 class VggStyleLoss(nn.Module):
@@ -457,10 +494,17 @@ class VggStyleLoss(nn.Module):
 
     def __init__(self, target_rgb_m11: torch.Tensor, *, backbone: str = "vgg16",
                  vgg_weights: str = "default", device: torch.device, toroidal_pad: int = 16,
-                 loss_mode: str = "swl", avg_pool: bool = True, projections: int = 128) -> None:
+                 loss_mode: str = "swl", avg_pool: bool = True, projections: int = 128,
+                 layer_weights: Sequence[float] = DEFAULT_VGG_LAYER_WEIGHTS,
+                 padding_mode: str = "circular") -> None:
         super().__init__()
         self.backbone, self.pad = backbone, int(toroidal_pad)
-        self.taps = VGG_TAP_INDICES[backbone]
+        self.layer_weights = parse_vgg_layer_weights(layer_weights)
+        self.layer_indices = tuple(idx for idx, weight in enumerate(self.layer_weights) if weight > 0)
+        self.taps = tuple(VGG_TAP_INDICES[backbone][idx] for idx in self.layer_indices)
+        if padding_mode not in ("circular", "reflect") or self.pad < 0:
+            raise ValueError("VGG padding must be circular or reflect, with nonnegative padding.")
+        self.padding_mode = padding_mode
         self.loss_mode, self.projections = loss_mode, projections
         loader = tv_models.vgg16 if backbone == "vgg16" else tv_models.vgg19
         self.vgg = loader(weights="DEFAULT" if vgg_weights == "default" else None).features[:max(self.taps) + 1]
@@ -473,8 +517,6 @@ class VggStyleLoss(nn.Module):
         self.register_buffer("imagenet_mean", torch.tensor(IMAGENET_MEAN, device=device).view(1, 3, 1, 1))
         self.register_buffer("imagenet_std", torch.tensor(IMAGENET_STD, device=device).view(1, 3, 1, 1))
         self.register_buffer("target_rgb_m11", target_rgb_m11.to(device))
-        # Equal activation energy per layer, then modest emphasis on larger structure.
-        self.layer_weights = (0.5, 1.0, 1.5, 1.5, 1.5)
         self.target_feats, self.target_stds, self.target_grams = [], [], []
         self.target_gram_scales, self.validation_projections = [], []
         rng = torch.Generator(device="cpu").manual_seed(1729)
@@ -496,7 +538,7 @@ class VggStyleLoss(nn.Module):
         if random_roll:
             x = torch.roll(x, shifts=(random.randrange(h), random.randrange(w)), dims=(-2, -1))
         if self.pad:
-            x = periodic_pad2d(x, self.pad)
+            x = pad_vgg_input(x, self.pad, self.padding_mode)
         cur = (x - self.imagenet_mean) / self.imagenet_std
         outputs, stride = [], 1
         for idx, layer in enumerate(self.vgg):
@@ -510,17 +552,21 @@ class VggStyleLoss(nn.Module):
 
     def style_loss(self, pred_rgb_m11: torch.Tensor, *, random_roll: bool = True,
                    return_layers: bool = False):
-        terms, layer_losses = [], {}
-        for idx, blk in enumerate(self._extract_blocks(pred_rgb_m11, random_roll=random_roll)):
-            norm = blk / self.target_stds[idx]
+        terms = []
+        largest = max(self.layer_weights)
+        relative_weights = tuple(weight / largest for weight in self.layer_weights)
+        layer_losses = {name: pred_rgb_m11.new_zeros(()) for name in VGG_LAYER_NAMES}
+        for active_idx, blk in enumerate(self._extract_blocks(pred_rgb_m11, random_roll=random_roll)):
+            idx = self.layer_indices[active_idx]
+            norm = blk / self.target_stds[active_idx]
             term = norm.new_zeros(())
             if self.loss_mode != "gram":
-                fixed = None if random_roll else self.validation_projections[idx]
-                term = sliced_optimal_transport_loss(norm, self.target_feats[idx], self.projections, fixed)
+                fixed = None if random_roll else self.validation_projections[active_idx]
+                term = sliced_optimal_transport_loss(norm, self.target_feats[active_idx], self.projections, fixed)
             if self.loss_mode != "swl":
-                gram = (compute_gram(norm) - self.target_grams[idx]).square().mean() / self.target_gram_scales[idx]
+                gram = (compute_gram(norm) - self.target_grams[active_idx]).square().mean() / self.target_gram_scales[active_idx]
                 term = term + gram * (0.5 if self.loss_mode == "hybrid" else 1.0)
-            weighted = term * self.layer_weights[idx] / sum(self.layer_weights)
+            weighted = term * (relative_weights[idx] / sum(relative_weights))
             terms.append(weighted)
             layer_losses[VGG_LAYER_NAMES[idx]] = weighted.detach()
         total = torch.stack(terms).sum()
@@ -535,6 +581,16 @@ def native_rgb(state: torch.Tensor) -> torch.Tensor:
     """
     raw = state[:, :3] * 0.5 + 0.5
     return (raw / (1.0 + F.relu(raw - 0.5) * 0.85)).clamp(0.0, 1.0)
+
+
+def rgb_overflow_loss(raw_rgb: torch.Tensor) -> torch.Tensor:
+    """Penalize raw RGB values outside zero and one."""
+    return (F.relu(-raw_rgb).square() + F.relu(raw_rgb - 1.0).square()).mean()
+
+
+def rgb_mean_loss(rgb: torch.Tensor, target_rgb: torch.Tensor) -> torch.Tensor:
+    """Compare each sample's mean color with the target mean color."""
+    return (rgb.mean(dim=(2, 3)) - target_rgb.mean(dim=(2, 3))).square().mean()
 
 
 def rgb_contrast(rgb_m11: torch.Tensor) -> float:
@@ -709,6 +765,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=2e-3, help="Initial Adam learning rate (default: 2e-3).")
     parser.add_argument("--warm-start", type=Path, default=None, help="Optional checkpoint JSON to fine-tune from.")
     parser.add_argument("--loss", choices=("swl", "hybrid", "gram"), default="swl", help="VGG distribution loss (default: pure SWL).")
+    parser.add_argument("--vgg-layer-weights", type=parse_vgg_layer_weights, default=DEFAULT_VGG_LAYER_WEIGHTS,
+                        metavar="W1,W2,W3,W4,W5", help="Weights for conv1_1 through conv5_1 (default: 0.5,1,1.5,1.5,1.5).")
+    parser.add_argument("--vgg-padding", choices=("circular", "reflect"), default="circular",
+                        help="VGG input padding (default: circular).")
+    parser.add_argument("--rgb-overflow-weight", type=float, default=0.0,
+                        help="Penalty weight for raw RGB outside zero-to-one (default: 0).")
+    parser.add_argument("--rgb-mean-weight", type=float, default=0.0,
+                        help="Penalty weight for mean RGB differences (default: 0).")
     parser.add_argument("--avg-pool", action=argparse.BooleanOptionalAction, default=True, help="Use VGG AvgPool instead of MaxPool (default: enabled).")
     parser.add_argument("--projections", type=int, default=128, help="SWL random projections per layer (default: 128).")
     parser.add_argument("--qat-warmup", type=float, default=0.25, help="Fraction of training used for continuous-to-quantized warmup (default: 0.25).")
@@ -748,7 +812,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 # Shared CLI/API validation. The API never accepts arbitrary output paths.
 TRAINING_PARAMS = ("backbone", "vgg_weights", "loss", "steps", "size", "batch_size", "pool_size",
                    "lr", "unroll_min", "unroll_max", "qat_warmup", "avg_pool", "name", "seed",
-                   "projections", "val_interval", "preview_interval", "aspect_mode")
+                   "projections", "val_interval", "preview_interval", "aspect_mode",
+                   "vgg_layer_weights", "vgg_padding", "rgb_overflow_weight", "rgb_mean_weight")
 
 
 def validate_training_args(args) -> None:
@@ -776,6 +841,13 @@ def validate_training_args(args) -> None:
             raise ValueError(f"Invalid {key}; choose from {', '.join(choices)}.")
     if type(args.avg_pool) is not bool:
         raise ValueError("avg_pool must be true or false.")
+    args.vgg_layer_weights = parse_vgg_layer_weights(args.vgg_layer_weights)
+    if args.vgg_padding not in ("circular", "reflect"):
+        raise ValueError("vgg_padding must be circular or reflect.")
+    for key in ("rgb_overflow_weight", "rgb_mean_weight"):
+        value = getattr(args, key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise ValueError(f"{key} must be finite and nonnegative.")
     if args.name is not None and not isinstance(args.name, str):
         raise ValueError("name must be text.")
     args.crop = parse_crop(args.crop)
@@ -805,7 +877,9 @@ def train(args, device: torch.device, *, target_rgb=None, warm_checkpoint=None,
         publish({"previews": {"target": png_data_url(target_rgb)}})
     model = TextureNcaModel(weight_scales=weight_scales, warm_weights=warm_weights, seed=args.seed, device=device).to(device)
     style_loss = VggStyleLoss(target_rgb, backbone=args.backbone, vgg_weights=args.vgg_weights, device=device,
-                             loss_mode=args.loss, avg_pool=args.avg_pool, projections=args.projections)
+                             loss_mode=args.loss, avg_pool=args.avg_pool, projections=args.projections,
+                             layer_weights=args.vgg_layer_weights, padding_mode=args.vgg_padding)
+    target_rgb01 = (target_rgb.to(device) + 1.0) * 0.5
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     pool = torch.zeros((args.pool_size, CHANNELS, args.size, args.size), device=device)
     ema = [model.w1.detach().clone(), model.w2.detach().clone()]
@@ -834,9 +908,13 @@ def train(args, device: torch.device, *, target_rgb=None, warm_checkpoint=None,
         for _ in range(random.randint(args.unroll_min, args.unroll_max)):
             cur = model.forward_step(cur, make_sparse_mask(args.batch_size, args.size, device),
                                      prepared=prepared, clip_grad_norm=1.0, quantization=strength)
-        rgb = native_rgb(cur) * 2 - 1
+        overflow = rgb_overflow_loss(cur[:, :3] * 0.5 + 0.5)
+        rgb01 = native_rgb(cur)
+        mean_color = rgb_mean_loss(rgb01, target_rgb01) if args.rgb_mean_weight else rgb01.new_zeros(())
+        rgb = rgb01 * 2 - 1
         s_loss, layer_terms = style_loss.style_loss(rgb, return_layers=True)
-        total = s_loss + F.relu(cur.abs() - 1.7).square().mean() * 0.01
+        total = (s_loss + F.relu(cur.abs() - 1.7).square().mean() * 0.01
+                 + args.rgb_overflow_weight * overflow + args.rgb_mean_weight * mean_color)
         if not torch.isfinite(total):
             raise RuntimeError("Non-finite training loss. Reduce LR or unroll depth; the last validated checkpoint is retained.")
         total.backward()
@@ -885,6 +963,8 @@ def train(args, device: torch.device, *, target_rgb=None, warm_checkpoint=None,
                     "rgb_decode": "runtime-native-with-highlight-compression", "best_source": best_kind,
                     "target_file": str(args.target) if args.target else None, "training_seed": args.seed,
                     "vgg_weights": args.vgg_weights,
+                    "vgg_layer_weights": list(args.vgg_layer_weights), "vgg_padding": args.vgg_padding,
+                    "rgb_overflow_weight": args.rgb_overflow_weight, "rgb_mean_weight": args.rgb_mean_weight,
                     "validation_size": STARTUP_GRID_SIZE,
                     "collapsed": best_score[0]})
             layers_text = " ".join(f"{name}={value.item():.4f}" for name, value in layer_terms.items())
@@ -1712,6 +1792,30 @@ WORKBENCH_HTML = r'''<!doctype html>
                     <option value="default">ImageNet</option>
                     <option value="none">Random (test)</option>
                   </select></label
+                ><label
+                  >VGG padding<select id="vgg_padding">
+                    <option value="circular">Circular</option>
+                    <option value="reflect">Reflect</option>
+                  </select></label
+                ><label class="wide"
+                  >Layer weights (conv1_1 to conv5_1)<input
+                    id="vgg_layer_weights"
+                    type="text"
+                    value="0.5,1,1.5,1.5,1.5" /></label
+                ><label
+                  >RGB overflow weight<input
+                    id="rgb_overflow_weight"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value="0" /></label
+                ><label
+                  >RGB mean weight<input
+                    id="rgb_mean_weight"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value="0" /></label
                 ><label class="wide"
                   >Checkpoint name<input
                     id="name"
@@ -1856,6 +1960,8 @@ WORKBENCH_HTML = r'''<!doctype html>
         "val_interval",
         "preview_interval",
         "seed",
+        "rgb_overflow_weight",
+        "rgb_mean_weight",
       ];
       let image = null,
         targetSource = null,
@@ -1890,7 +1996,7 @@ WORKBENCH_HTML = r'''<!doctype html>
       function params() {
         const p = {};
         for (const key of numeric) p[key] = Number($(key).value);
-        for (const key of ["loss", "backbone", "aspect_mode", "vgg_weights"])
+        for (const key of ["loss", "backbone", "aspect_mode", "vgg_weights", "vgg_padding", "vgg_layer_weights"])
           p[key] = $(key).value;
         p.avg_pool = $("avg_pool").checked;
         p.name = $("name").value || null;
@@ -2305,7 +2411,7 @@ WORKBENCH_HTML = r'''<!doctype html>
             const input = $(key);
             if (input) {
               if (input.type === "checkbox") input.checked = value;
-              else if (value != null) input.value = value;
+              else if (value != null) input.value = Array.isArray(value) ? value.join(",") : value;
             }
           }
           drawCrop();

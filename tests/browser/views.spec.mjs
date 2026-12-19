@@ -674,6 +674,10 @@ test("Texture Trainer local workbench crops, stops, exports, and imports into La
   await page.locator("#preview_interval").fill("1");
   await page.locator("#name").fill("Local UI Browser Smoke");
   await page.locator("#vgg_weights").selectOption("none");
+  await page.locator("#vgg_layer_weights").fill("1,2,1,0,0");
+  await page.locator("#vgg_padding").selectOption("reflect");
+  await page.locator("#rgb_overflow_weight").fill("0.02");
+  await page.locator("#rgb_mean_weight").fill("0.1");
   await expect(page.locator("#preview_target")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await page.locator("#start").click();
   await expect(page.locator("#stop")).toBeEnabled();
@@ -693,6 +697,10 @@ test("Texture Trainer local workbench crops, stops, exports, and imports into La
   expect(checkpoint.format).toBe("latent-field-texture-nca-v1");
   expect(checkpoint.name).toBe("Local UI Browser Smoke");
   expect(checkpoint.source.quantization).toBe("RGBA8-STE");
+  expect(checkpoint.source.vgg_layer_weights).toEqual([1, 2, 1, 0, 0]);
+  expect(checkpoint.source.vgg_padding).toBe("reflect");
+  expect(checkpoint.source.rgb_overflow_weight).toBe(0.02);
+  expect(checkpoint.source.rgb_mean_weight).toBe(0.1);
   expect(errors).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("offline-workbench.png"), fullPage: true });
   await page.goto("/");
