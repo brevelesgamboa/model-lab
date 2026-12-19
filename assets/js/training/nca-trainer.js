@@ -1157,6 +1157,18 @@ export async function runNcaTrainingSession({
         onStatus?.(metrics.leakWarning);
       }
 
+      // Report completed updates before validating fresh checkpoint rollouts.
+      onProgress?.({
+        stage: "iteration",
+        backend,
+        step,
+        totalSteps: targetTotalSteps,
+        stepMs: smoothedStepMs,
+        elapsedSeconds: (performance.now() - startedAt) / 1000,
+        progress: (step / targetTotalSteps) * 100,
+        tensors: metrics.tensors,
+      });
+
       let previewResult = null;
       const shouldSnapshot =
         step === startStep + 1 ||

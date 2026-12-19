@@ -19,6 +19,27 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  offline-trainer:
+    name: Offline trainer backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tools/offline-trainer/requirements-ci.txt
+      - run: npm ci
+      - run: python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r tools/offline-trainer/requirements-ci.txt
+      - run: python -c "import torch, torchvision, PIL, numpy"
+      - run: node --test tests/unit/offline-trainer.test.mjs
+
   browser:
     name: Browser tests (${{ matrix.shard }}/4)
     needs: verify

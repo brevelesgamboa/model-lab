@@ -1828,12 +1828,17 @@ export class TextureNcaRuntime {
       [this.state, this.nextState] = [this.nextState, this.state];
       return true;
     }
+    // Binary barriers include the soft circle's outer boundary.
+    const barrierCoverage = {
+      ...coverage,
+      u_brushPattern: brushPattern === "soft" ? patternCode("solid") : coverage.u_brushPattern,
+    };
     if (mode === "freeze") {
       this.run(
         "barrier",
         this.nextBarrier,
         { u_barrier: this.barrier },
-        { ...coverage, u_center: [x, y], u_radius: radius, u_barrierMode: 1 },
+        { ...barrierCoverage, u_center: [x, y], u_radius: radius, u_barrierMode: 1 },
       );
       [this.barrier, this.nextBarrier] = [this.nextBarrier, this.barrier];
       return;
@@ -1843,7 +1848,7 @@ export class TextureNcaRuntime {
         "barrier",
         this.nextBarrier,
         { u_barrier: this.barrier },
-        { ...coverage, u_center: [x, y], u_radius: radius, u_barrierMode: 0 },
+        { ...barrierCoverage, u_center: [x, y], u_radius: radius, u_barrierMode: 0 },
       );
       [this.barrier, this.nextBarrier] = [this.nextBarrier, this.barrier];
       return;

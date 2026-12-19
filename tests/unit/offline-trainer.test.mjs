@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { request as httpRequest } from "node:http";
 import { mkdtemp, readFile, rm, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { Script } from "node:vm";
 import { createStaticServer } from "../../server.mjs";
 import {
   createInitialState,
@@ -53,9 +55,8 @@ test("offline PyTorch script compiles, stays in sync with dist/, and serves via 
   }
   if (hasDist) {
     const distBytes = await readFile(distScriptPath);
-    assert.deepEqual(
-      distBytes,
-      sourceBytes,
+    assert.ok(
+      distBytes.equals(sourceBytes),
       "dist copy must match single source of truth",
     );
   }
@@ -85,7 +86,7 @@ def intercept(name, *args, **kwargs):
     if name == "numpy":
         return types.ModuleType(name)
     if name == "PIL":
-        return types.SimpleNamespace(Image=object())
+        return types.SimpleNamespace(Image=object(), ImageOps=object())
     if name == "torch":
         print(json.dumps(os.environ.get("HSA_OVERRIDE_GFX_VERSION")))
         raise SystemExit(0)
@@ -265,8 +266,48 @@ sys.path.insert(0, ${JSON.stringify(path.dirname(scriptPath))})
 import train_texture_nca as m
 import torch
 
+# Native display decoding includes VISUALIZE's highlight curve, before VGG normalization.
+decoded = (torch.arange(256, dtype=torch.float32) - 127) * 4 / 255
+rgb_state = decoded.view(1, 1, 16, 16).repeat(1, 3, 1, 1)
+raw = decoded.numpy() * .5 + .5
+expected_rgb = np.clip(raw / (1 + np.maximum(raw - .5, 0) * .85), 0, 1)
+np.testing.assert_allclose(m.native_rgb(rgb_state)[0, 0].numpy().reshape(-1), expected_rgb, atol=1e-7)
+assert m.qat_strength(1, 2, .5) == 0 and m.qat_strength(2, 2, .5) == 1
+assert m.qat_strength(1, 2, 0) == 1
+axis = torch.arange(32, dtype=torch.float32)
+coarse = torch.sin(axis * (2 * np.pi / 16)).view(1, 1, 1, 32).expand(1, 3, 32, 32)
+stripes = torch.sin(axis * (2 * np.pi / 3)).view(1, 1, 1, 32).expand(1, 3, 32, 32)
+assert m.spatially_collapsed(stripes, coarse), "fine stripes must not pass for a coarse target"
+assert not m.spatially_collapsed(coarse, coarse)
+assert not m.spatially_collapsed(stripes, stripes), "genuinely striped targets remain valid"
+probe_model = m.TextureNcaModel()
+probe_state = torch.zeros(1, 12, 16, 16)
+probe_model.forward_step(probe_state, torch.ones(1, 1, 16, 16), quantization=0).square().mean().backward()
+assert probe_model.w1.grad.abs().sum() > 0, "first layer must get gradients from step one"
+crop_image = Image.new("RGB", (80, 40), (40, 80, 120))
+assert m.prepare_target_image(crop_image, 32, crop=(.25, 0, 1)).shape == (1, 3, 32, 32)
+try:
+    m.prepare_target_image(crop_image, 32, crop=(.9, .9, 1))
+    raise AssertionError("out-of-image crop must fail")
+except ValueError:
+    pass
+
 rng = np.random.RandomState(19)
 Image.fromarray(rng.randint(0, 255, (48, 48, 3), dtype=np.uint8)).save(${JSON.stringify(targetPath)})
+style_probe = m.VggStyleLoss(m.load_target_image(${JSON.stringify(targetPath)}, 32), device=torch.device("cpu"), vgg_weights="none")
+assert sum(isinstance(layer, torch.nn.AvgPool2d) for layer in style_probe.vgg) == 4
+assert all(isinstance(style_probe.vgg[i], torch.nn.ReLU) for i in m.VGG_TAP_INDICES["vgg16"])
+for mode in ("swl", "hybrid", "gram"):
+    style_probe.loss_mode = mode
+    pred = torch.zeros((1, 3, 32, 32), requires_grad=True)
+    rng_before = torch.random.get_rng_state().clone()
+    value, layers = style_probe.style_loss(pred, random_roll=False, return_layers=True)
+    assert torch.equal(torch.random.get_rng_state(), rng_before), "validation must not change training RNG"
+    assert torch.isfinite(value) and len(layers) == 5
+    assert abs(sum(float(v) for v in layers.values()) - value.item()) < 1e-5
+    value.backward()
+    assert torch.isfinite(pred.grad).all()
+del style_probe
 assert m.main([
     "--target", ${JSON.stringify(targetPath)},
     "--out", ${JSON.stringify(outPath)},
@@ -278,6 +319,10 @@ assert m.main([
     "--unroll-min", "2",
     "--unroll-max", "2",
     "--vgg-weights", "none",
+    "--loss", "swl",
+    "--avg-pool",
+    "--qat-warmup", "0.5",
+    "--crop", "0,0,0.75",
     "--device", "cpu",
 ]) == 0
 
@@ -316,6 +361,11 @@ print(json.dumps({"mask": mask.reshape(-1).tolist(), "pyBytes": py_bytes.reshape
   const exported = JSON.parse(await readFile(outPath, "utf8"));
   const model = validateCheckpoint(exported);
   assert.equal(model.name, "Offline Parity Test");
+  assert.equal(exported.source.quantization, "RGBA8-STE");
+  assert.equal(exported.source.objective, "offline-pytorch-vgg16-swl");
+  assert.equal(exported.source.avg_pool, true);
+  assert.equal(exported.source.qat_warmup, 0.5);
+  assert.deepEqual(exported.source.crop, [0, 0, 0.75]);
   const binaryMask = Uint8Array.from(mask);
   const jsNext = referenceStep(
     createInitialState(16, 1),
@@ -359,3 +409,356 @@ print(json.dumps({"mask": mask.reshape(-1).tolist(), "pyBytes": py_bytes.reshape
     }
   }
 });
+
+async function waitForCondition(condition, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const value = await condition();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("Timed out waiting for the offline workbench");
+}
+
+test("single-sample training retains history and previews reuse live startup validation", (t) => {
+  const probe = spawnSync(
+    python,
+    ["-B", "-c", "import torch, torchvision, PIL, numpy"],
+    {
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  if (probe.status !== 0) {
+    t.skip("PyTorch/torchvision not installed in this environment");
+    return;
+  }
+  const runner = `
+import contextlib, io, sys
+from unittest.mock import patch
+import torch
+sys.path.insert(0, ${JSON.stringify(path.dirname(scriptPath))})
+import train_texture_nca as m
+
+class Style:
+    def __init__(self, target, **kwargs): pass
+    def style_loss(self, rgb, **kwargs):
+        loss = rgb.square().mean()
+        return loss, {"test": loss.detach()}
+
+for batch_size in (1, 2):
+    starts, validated, previews = [], [], []
+    def forward(model, state, mask, **kwargs):
+        starts.append(state.detach().clone())
+        return state + .125 + .001 * (model.w1.sum() + model.w2.sum())
+    def evaluate(model, style, weights, *, eval_size):
+        assert eval_size == 128
+        rgb = torch.full((1, 3, eval_size, eval_size), float(len(validated)))
+        validated.append(rgb)
+        return float(len(validated)), False, rgb
+    def rollout(model, weights, *, size, quantization):
+        assert quantization == 0, "quantized previews must reuse validation"
+        assert size == 128
+        return torch.zeros((1, 12, size, size))
+    def encode(rgb):
+        previews.append(rgb)
+        return "data:image/png;base64,test"
+    args = m.parse_args(["--steps", "31", "--size", "16", "--pool-size", str(batch_size),
+                         "--batch-size", str(batch_size), "--unroll-min", "1", "--unroll-max", "1",
+                         "--preview-interval", "1", "--qat-warmup", "0"])
+    with patch.object(m, "VggStyleLoss", Style), \\
+         patch.object(m.TextureNcaModel, "forward_step", forward), \\
+         patch.object(m, "evaluate_quantized_candidate", evaluate), \\
+         patch.object(m, "rollout_state", rollout), \\
+         patch.object(m, "png_data_url", encode), contextlib.redirect_stdout(io.StringIO()):
+        checkpoint = m.train(args, torch.device("cpu"), target_rgb=torch.zeros((1, 3, 16, 16)),
+                             publish=lambda *a, **k: None, write_output=False)
+    assert torch.count_nonzero(starts[0][0]) == 0
+    if batch_size == 1:
+        assert torch.count_nonzero(starts[1][0]) > 0
+        assert torch.count_nonzero(starts[15][0]) > 0
+        assert torch.count_nonzero(starts[16][0]) == 0
+    else:
+        assert all(torch.count_nonzero(state[0]) == 0 for state in starts)
+    quant_previews = previews[3::3]
+    assert len(quant_previews) == 31
+    assert all(quant_previews[i] is validated[i] for i in range(30))
+    assert quant_previews[30] is validated[31], "EMA must not replace the live preview"
+    assert checkpoint["startup"]["gridSize"] == checkpoint["source"]["validation_size"] == 128
+print("pool and preview regression checks OK")
+`;
+  const run = spawnSync(python, ["-B", "-c", runner], {
+    encoding: "utf8",
+    env: { ...process.env, OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1" },
+    timeout: 30_000,
+  });
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  assert.match(run.stdout, /pool and preview regression checks OK/);
+});
+
+test(
+  "local --ui serves standalone HTML and supports cropped training, stop, and best JSON download",
+  { timeout: 120_000 },
+  async (t) => {
+    const probe = spawnSync(
+      python,
+      ["-c", "import torch, torchvision, PIL, numpy"],
+      {
+        encoding: "utf8",
+        timeout: 30_000,
+      },
+    );
+    if (probe.status !== 0) {
+      t.skip("PyTorch/torchvision not installed in this environment");
+      return;
+    }
+    const child = spawn(
+      python,
+      [
+        "-u",
+        "-B",
+        scriptPath,
+        "--ui",
+        "--port",
+        "0",
+        "--no-browser",
+        "--device",
+        "cpu",
+      ],
+      {
+        env: { ...process.env, OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let output = "";
+    let spawnError;
+    child.on("error", (error) => {
+      spawnError = error;
+    });
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      output += chunk;
+    });
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGINT");
+        try {
+          await waitForCondition(
+            () => child.exitCode !== null || child.signalCode !== null,
+          );
+        } finally {
+          if (child.exitCode === null && child.signalCode === null)
+            child.kill("SIGKILL");
+        }
+      }
+    });
+    const base = await waitForCondition(() => {
+      if (spawnError) throw spawnError;
+      if (child.exitCode !== null) throw Error(output);
+      return output.match(/workbench=(http:\/\/[^\s]+)/)?.[1];
+    });
+    const rootResponse = await fetch(base);
+    assert.equal(rootResponse.status, 200);
+    assert.match(rootResponse.headers.get("content-type"), /text\/html/);
+    const html = await rootResponse.text();
+    assert.match(html, /Float rollout/);
+    assert.match(html, /Quantized rollout/);
+    assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+href=/i);
+    new Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
+    const info = await (await fetch(`${base}/api/info`)).json();
+    assert.equal(info.device, "cpu");
+    assert.equal(info.accelerator, "CPU");
+    for (const key of [
+      "torch_version",
+      "hip",
+      "cuda",
+      "mps_available",
+      "device_name",
+      "hsa_override",
+      "server_version",
+    ]) {
+      assert.ok(Object.hasOwn(info, key), key);
+    }
+    assert.equal(info.defaults.loss, "swl");
+    assert.equal(info.defaults.avg_pool, true);
+    assert.equal(info.defaults.unroll_max, 96);
+    const idle = await (await fetch(`${base}/api/status`)).json();
+    assert.equal(idle.state, "idle");
+    assert.deepEqual(idle.history, []);
+    assert.equal((await fetch(`${base}/api/checkpoint`)).status, 404);
+    const getWithHeaders = (headers) =>
+      new Promise((resolve, reject) => {
+        const request = httpRequest(
+          `${base}/api/info`,
+          { headers },
+          (response) => {
+            let body = "";
+            response.setEncoding("utf8");
+            response.on("data", (chunk) => {
+              body += chunk;
+            });
+            response.on("end", () =>
+              resolve({ status: response.statusCode, body }),
+            );
+          },
+        );
+        request.on("error", reject);
+        request.end();
+      });
+    for (const headers of [
+      { Host: "[" },
+      { Host: "127.0.0.1:invalid" },
+      { Host: "127.0.0.1:65536" },
+      { Host: "user@127.0.0.1" },
+      { Host: "127.0.0.1/path" },
+      { Origin: "http://[" },
+      { Origin: "http://127.0.0.1:invalid" },
+    ]) {
+      const response = await getWithHeaders(headers);
+      assert.equal(response.status, 400, JSON.stringify(headers));
+      assert.match(JSON.parse(response.body).error, /Malformed/);
+    }
+    for (const headers of [
+      { Host: "example.invalid" },
+      { Origin: "null" },
+      { Origin: `${base}/path` },
+    ]) {
+      assert.equal((await getWithHeaders(headers)).status, 403);
+    }
+    assert.equal(
+      (await fetch(`${base}/api/info`, { headers: { Origin: base } })).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(`${base}/api/info`, {
+          headers: { Origin: "https://example.invalid" },
+        })
+      ).status,
+      403,
+    );
+    const post = (route, body) =>
+      fetch(`${base}${route}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const bytes = await readFile(
+      path.join(
+        root,
+        "prototypes/neural-growth/training/targets/membrane-field.png",
+      ),
+    );
+    const request = {
+      target: `data:image/png;base64,${bytes.toString("base64")}`,
+      crop: { x: 0.1, y: 0.1, size: 0.75 },
+      params: {
+        steps: 10,
+        size: 32,
+        pool_size: 4,
+        batch_size: 2,
+        unroll_min: 2,
+        unroll_max: 2,
+        vgg_weights: "none",
+        loss: "swl",
+        avg_pool: true,
+        qat_warmup: 0.25,
+        preview_interval: 1,
+        name: "UI Export Test",
+      },
+      warm_start: JSON.parse(
+        await readFile(
+          path.join(
+            root,
+            "models/neural-growth/organic-structures/membrane-field.json",
+          ),
+          "utf8",
+        ),
+      ),
+    };
+    assert.equal(
+      (
+        await post("/api/start", {
+          ...request,
+          params: { ...request.params, lr: -1 },
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await post("/api/start", {
+          ...request,
+          crop: { x: 0.99, y: 0.99, size: 1 },
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await post("/api/start", {
+          ...request,
+          warm_start: { format: "invalid" },
+        })
+      ).status,
+      400,
+    );
+    const preview = await (await post("/api/preview-target", request)).json();
+    const png = Buffer.from(preview.target.split(",")[1], "base64");
+    assert.equal(png.readUInt32BE(16), 32);
+    assert.equal(png.readUInt32BE(20), 32);
+    assert.equal((await post("/api/start", request)).status, 202);
+    assert.equal((await post("/api/start", request)).status, 409);
+    assert.equal((await post("/api/stop", {})).status, 200);
+    const done = await waitForCondition(async () => {
+      const state = await (await fetch(`${base}/api/status`)).json();
+      if (state.state === "error") throw Error(`${state.error}\n${output}`);
+      return state.state === "done" ? state : false;
+    }, 60_000);
+    assert.ok(done.step >= 1 && done.step <= 10);
+    assert.equal(done.eta_seconds, 0);
+    assert.equal(typeof done.qat_active, "boolean");
+    assert.ok(Number.isFinite(done.val_loss));
+    assert.equal(done.previews.target, preview.target);
+    assert.deepEqual(Object.keys(done.layer_losses), [
+      "conv1_1",
+      "conv2_1",
+      "conv3_1",
+      "conv4_1",
+      "conv5_1",
+    ]);
+    for (const [key, length] of [
+      ["layer1", 49 * 96],
+      ["layer2", 97 * 12],
+    ]) {
+      assert.equal(done.weight_stats[key].histogram.length, 32);
+      assert.equal(
+        done.weight_stats[key].histogram.reduce((a, b) => a + b, 0),
+        length,
+      );
+    }
+    for (const key of ["target", "pool", "rollout_float", "rollout_quant"]) {
+      assert.match(done.previews[key], /^data:image\/png;base64,/);
+    }
+    const download = await fetch(`${base}/api/checkpoint`);
+    assert.equal(download.status, 200);
+    assert.match(
+      download.headers.get("content-disposition"),
+      /attachment; filename="ui-export-test.json"/,
+    );
+    const checkpoint = await download.json();
+    assert.equal(validateCheckpoint(checkpoint).name, "UI Export Test");
+    assert.equal(checkpoint.source.quantization, "RGBA8-STE");
+    assert.equal(
+      checkpoint.source.validation_size,
+      checkpoint.startup.gridSize,
+    );
+    for (const key of ["rollout_float", "rollout_quant"]) {
+      const png = Buffer.from(done.previews[key].split(",")[1], "base64");
+      assert.equal(png.readUInt32BE(16), checkpoint.startup.gridSize);
+      assert.equal(png.readUInt32BE(20), checkpoint.startup.gridSize);
+    }
+  },
+);
