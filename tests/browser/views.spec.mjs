@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
 import { createStaticServer } from "../../server.mjs";
@@ -637,4 +638,84 @@ test("tab links keep early clicks while the app is loading", async ({
   release();
   await expect(page.locator("#view-experiments")).toBeVisible();
   await expect(page.locator("#trainer-start")).toBeVisible();
+});
+
+test("Texture Trainer local workbench crops, stops, exports, and imports into Lab", async ({ page }, testInfo) => {
+  const url = process.env.OFFLINE_TRAINER_UI_URL;
+  test.skip(!url, "Set OFFLINE_TRAINER_UI_URL to smoke-test the optional Python workbench");
+  test.setTimeout(90_000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(url);
+  await expect(page.locator("#accelerator")).toContainText("CPU");
+  await expect(page.locator("#cropMeta")).not.toHaveText("No image selected");
+  await page.locator("#targetFile").setInputFiles(await textureImageFile(page));
+  await expect(page.locator("#cropMeta")).toContainText("256 × 128");
+  await page.locator("#cropSize").evaluate((input) => {
+    input.value = "0.6";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(page.locator("#cropMeta")).toContainText("size 0.600");
+  const beforeDrag = await page.locator("#cropMeta").textContent();
+  const box = await page.locator("#cropCanvas").boundingBox();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.55);
+  await page.mouse.up();
+  await expect(page.locator("#cropMeta")).not.toHaveText(beforeDrag);
+  await page.locator("#steps").fill("50");
+  await page.locator("#size").fill("32");
+  await page.locator("#unroll_min").fill("2");
+  await page.locator("#unroll_max").fill("2");
+  await page.locator("summary").click();
+  await page.locator("#batch_size").fill("2");
+  await page.locator("#pool_size").fill("4");
+  await page.locator("#preview_interval").fill("1");
+  await page.locator("#name").fill("Local UI Browser Smoke");
+  await page.locator("#vgg_weights").selectOption("none");
+  await expect(page.locator("#preview_target")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await page.locator("#start").click();
+  await expect(page.locator("#stop")).toBeEnabled();
+  await expect(page.locator("#start")).toBeDisabled();
+  await page.locator("#stop").click();
+  await expect(page.locator("#runState")).toHaveText("Done", { timeout: 60_000 });
+  await expect(page.locator("#notice")).toBeEmpty();
+  for (const key of ["target", "pool", "rollout_float", "rollout_quant"]) {
+    await expect(page.locator(`#preview_${key}`)).toHaveAttribute("src", /^data:image\/png;base64,/);
+  }
+  await expect(page.locator("#stats_layer2")).toContainText("range used");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator("#download").click(),
+  ]);
+  const checkpoint = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(checkpoint.format).toBe("latent-field-texture-nca-v1");
+  expect(checkpoint.name).toBe("Local UI Browser Smoke");
+  expect(checkpoint.source.quantization).toBe("RGBA8-STE");
+  expect(errors).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath("offline-workbench.png"), fullPage: true });
+  await page.goto("/");
+  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await page.locator('[data-view="experiments"]').click();
+  await page.locator("#trainer-import-json").setInputFiles({
+    name: "offline-workbench.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(checkpoint), "utf8"),
+  });
+  await expect(page.locator(".trainer-checkpoint-card")).toContainText(checkpoint.name);
+  expect(await page.locator(".trainer-checkpoint-thumb").evaluate(async (image) => {
+    await image.decode();
+    return image.naturalWidth;
+  })).toBe(checkpoint.startup.gridSize);
+  const exported = page.waitForEvent("download");
+  await page.locator("#trainer-export-json").click();
+  const roundtrip = JSON.parse(await readFile(await (await exported).path(), "utf8"));
+  expect(roundtrip.layers).toEqual(checkpoint.layers);
+  expect(roundtrip.startup).toEqual(checkpoint.startup);
+  await page.locator("#trainer-open-lab").click();
+  await expect(page.locator("#view-lab")).toBeVisible();
+  await expect(page.locator("#model-select")).toHaveValue("neural-growth");
+  await expect(page.getByLabel("PATTERN", { exact: true })).toHaveValue(`custom:${checkpoint.id}`);
+  await expect(page.locator("#step-growth")).toBeEnabled();
+  expect(errors).toEqual([]);
 });
