@@ -264,6 +264,13 @@ test("runNcaTrainingSession supports pause, resume, early stop preservation, and
   let sessionRef = null;
   const stages = [];
   let pausedOnce = false;
+  let lastReportedUpdate = 0;
+  let validationChecks = 0;
+  const evaluateAfterProgress = async () => {
+    assert.ok(lastReportedUpdate > 0);
+    validationChecks++;
+    return evaluateCheckpoint();
+  };
   const completed = await runNcaTrainingSession({
     patch,
     gridSize: 16,
@@ -273,7 +280,7 @@ test("runNcaTrainingSession supports pause, resume, early stop preservation, and
     previewInterval: 2,
     tf,
     createTrainerImpl: (t, p, o) =>
-      createNcaTrainer(t, p, { ...o, evaluateCheckpoint, poolSize: 4, minUnroll: 1, maxUnroll: 2 }),
+      createNcaTrainer(t, p, { ...o, evaluateCheckpoint: evaluateAfterProgress, poolSize: 4, minUnroll: 1, maxUnroll: 2 }),
     renderPreview: async (checkpoint, info) => ({
       canvas: { width: 128, height: 128, checkpointId: checkpoint.id, info },
       variance: { variance: 0.05, std: 0.22, collapsed: false },
@@ -283,6 +290,7 @@ test("runNcaTrainingSession supports pause, resume, early stop preservation, and
     },
     onProgress: (info) => {
       stages.push({ stage: info.stage, step: info.step });
+      if (info.stage === "iteration") lastReportedUpdate = info.step;
       if (info.stage === "train" && info.step === 1 && !pausedOnce) {
         pausedOnce = true;
         sessionRef.pause();
@@ -291,6 +299,8 @@ test("runNcaTrainingSession supports pause, resume, early stop preservation, and
     },
   });
   assert.equal(completed.step, 3);
+  assert.equal(lastReportedUpdate, 3);
+  assert.ok(validationChecks > 0);
   assert.equal(completed.stopped, false);
   assert.equal(completed.collapsed, false);
   assert.ok(validateCheckpoint(completed.checkpoint));

@@ -288,6 +288,7 @@ test("Texture Trainer uploads, crops with zoom/pan, and configures resolution an
   await page.locator("#trainer-stop").click();
   await expect(page.locator("#trainer-stop")).toBeDisabled({ timeout: 20_000 });
   await expect(page.locator("#trainer-pause")).toBeDisabled();
+  await expect(page.locator("#trainer-continue")).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator(".trainer-checkpoint-card")).toHaveCount(1);
   await expect(page.locator(".trainer-checkpoint-card")).toContainText(
     "Woven Cobalt",
