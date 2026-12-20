@@ -118,6 +118,6 @@ float geometryAngle(vec2 pos, float base) {
     theta = circularMix(islandAngle, wallAngle, wallWeight) + clamp(u_twist * 0.7, -1.0, 1.0) * GEOMETRY_PI * 0.5 + base;
   }
   float edge = mix(1.0, 1.0 - smoothstep(0.4, 1.3, r), softness);
-  return circularMix(base, theta, u_geometryStrength * edge * influence);
+  return circularMix(base, theta, clamp(u_geometryStrength, 0.0, 1.0) * edge * influence);
 }
 `;

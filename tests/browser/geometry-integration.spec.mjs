@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { perceptionReference } from "../helpers/geometry-reference.mjs";
 
 test.beforeEach(async ({ page }) => {
   await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) =>
@@ -94,7 +95,7 @@ test("all 56 transfer models load, step, and draw through the production loader"
   }
 });
 
-test("spiral shaders guard raw uniforms and blend groomed perception coefficients", async ({
+test("spiral shaders guard raw uniforms and preserve angular perception with grooming", async ({
   page,
 }) => {
   const result = await page.evaluate(async () => {
@@ -153,16 +154,33 @@ test("spiral shaders guard raw uniforms and blend groomed perception coefficient
     };
     const same = (a, b) => a.every((value, i) => value === b[i]);
     const blends = [];
+    const initialState = Array.from(runtime.readState());
+    const shuffle = Array.from(runtime.layout.shuffle);
     try {
       for (const groom of [false, true]) {
         if (groom) runtime.disturb(16, 16, 12, "groom", { strokeAngle: 0.8 });
         const base = perception(0);
         const full = perception(1);
         const half = perception(0.5);
-        let error = 0;
-        for (let i = 0; i < half.length; i++)
-          error = Math.max(error, Math.abs(half[i] - (base[i] + full[i]) / 2));
-        blends.push({ error, distinct: !same(base, full) });
+        const orientation = new Uint8Array(runtime.size * runtime.size * 4);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, runtime.orientation.framebuffer);
+        gl.readPixels(
+          0,
+          0,
+          runtime.size,
+          runtime.size,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          orientation,
+        );
+        blends.push({
+          orientation: Array.from(orientation),
+          distinct: !same(base, full),
+          samples: [base, half, full].map((bytes, i) => ({
+            strength: i / 2,
+            bytes: Array.from(bytes),
+          })),
+        });
       }
       const guards = [
         same(perception(1, Math.PI / 2), perception(1, limit)),
@@ -217,6 +235,9 @@ test("spiral shaders guard raw uniforms and blend groomed perception coefficient
         feedback,
         limit,
         evolvedColors,
+        size: runtime.size,
+        state: initialState,
+        shuffle,
       };
     } finally {
       runtime.dispose();
@@ -224,7 +245,19 @@ test("spiral shaders guard raw uniforms and blend groomed perception coefficient
   });
   for (const blend of result.blends) {
     expect(blend.distinct).toBe(true);
-    expect(blend.error).toBeLessThanOrEqual(1);
+    for (const sample of blend.samples) {
+      const expected = perceptionReference(
+        { ...result, orientation: blend.orientation },
+        sample.strength,
+      );
+      let error = 0;
+      for (let i = 0; i < expected.length; i++)
+        error = Math.max(error, Math.abs(sample.bytes[i] - expected[i]));
+      expect(
+        error,
+        `perception at strength ${sample.strength}`,
+      ).toBeLessThanOrEqual(1);
+    }
   }
   expect(result.guards).toEqual([true, true, true, true]);
   expect(result.errors).toEqual(result.errors.map(() => 0));

@@ -219,3 +219,70 @@ export function geometrySamples() {
     expected: geometryAngle(s.pos, s.options),
   }));
 }
+
+// Independently reconstruct the packed perception bytes from a GPU snapshot.
+// Strength interpolates angles on the circle, so halfway coefficients are not
+// the arithmetic mean of endpoint bytes.
+export function perceptionReference(
+  { size, state, shuffle, orientation },
+  strength,
+) {
+  const output = new Uint8Array(size * 6 * size * 4);
+  const sx = [-1, 0, 1, -2, 0, 2, -1, 0, 1];
+  const sy = [-1, -2, -1, 0, 0, 0, 1, 2, 1];
+  const laplace = [1, 2, 1, 2, -12, 2, 1, 2, 1];
+  for (let py = 0; py < size; py++)
+    for (let px = 0; px < size * 6; px++) {
+      const group = Math.floor(py / (size / 2)) * 6 + Math.floor(px / size);
+      const band = Math.floor(group / 3),
+        channelGroup = group % 3;
+      const packed = ((py % (size / 2)) * size + (px % size)) * 4;
+      const x = shuffle[packed] + shuffle[packed + 2] * 256;
+      const y = shuffle[packed + 1] + shuffle[packed + 3] * 256;
+      const out = (py * size * 6 + px) * 4;
+      let theta = geometryAngle(
+        [(x + 0.5) / (size / 2) - 1, (y + 0.5) / (size / 2) - 1],
+        {
+          mode: 2,
+          base: 0.4,
+          twist: 0.5,
+          strength,
+          softness: 0,
+          size,
+        },
+      );
+      const orient = (y * size + x) * 4;
+      if (orientation[orient + 2] / 255 > 0.05) {
+        const dx = (orientation[orient] / 255) * 2 - 1;
+        const dy = (orientation[orient + 1] / 255) * 2 - 1;
+        const direction =
+          dx * dx + dy * dy < 1e-12 ? theta : Math.atan2(dy, dx);
+        theta = circularMix(theta, direction, orientation[orient + 2] / 255);
+      }
+      for (let channel = 0; channel < 4; channel++) {
+        if (band === 0) {
+          output[out + channel] =
+            state[(y * size + x) * 12 + channelGroup * 4 + channel];
+          continue;
+        }
+        let sum = 0;
+        for (let j = 0; j < 3; j++)
+          for (let i = 0; i < 3; i++) {
+            const cx = mod(x + i - 1, size),
+              cy = mod(y + j - 1, size);
+            const value =
+              state[(cy * size + cx) * 12 + channelGroup * 4 + channel] - 127;
+            const k = j * 3 + i;
+            const coefficient =
+              band === 1
+                ? sx[k] * Math.cos(theta) + sy[k] * Math.sin(theta)
+                : band === 2
+                  ? -sx[k] * Math.sin(theta) + sy[k] * Math.cos(theta)
+                  : laplace[k];
+            sum += value * coefficient;
+          }
+        output[out + channel] = clamp(Math.floor((sum + 1020) / 8), 0, 255);
+      }
+    }
+  return output;
+}

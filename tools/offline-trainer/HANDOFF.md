@@ -2,6 +2,40 @@
 
 Delete this file before merging `fix/offline-trainer-texture-quality` into `main`.
 
+## Laptop verification — December 20, 2026
+
+- The real laptop repository is `/home/sparky/Documents/Projects/model-lab`.
+- Local readiness branch: `laptop/readiness-2026-12-20`, based on the pushed
+  quality handoff at `fe3217f`. These laptop fixes have not been pushed.
+- Installed the locked npm dependencies and a project-specific Node
+  `24.24.0` under `~/.local/share/model-lab/`. The system Node remains version 22.
+- `npm run build`: PASS, including lint, source checks, and model integrity.
+- `npm test`: PASS, all 308 tests, zero failures and zero skips. Installed
+  PyTorch/torchvision are available and the backend tests ran on CPU.
+- Focused browser verification: PASS, all 18 checks. Covered startup/navigation,
+  360/900/1440 layouts, saved runs and PNG export, geometry, brush coordinates
+  and coverage, original checkpoints, browser trainer lifecycle, checkpoint
+  persistence/import/export, and the optional Python workbench roundtrip.
+- Repaired stale browser expectations for the added control, explicit brush
+  options, solid freeze boundary, and workbench startup without a target.
+- Replaced the geometry test's obsolete linear coefficient expectation with an
+  independent angular CPU reference. This exposed and fixed raw geometry
+  strength clamping before its spatial falloff.
+- The full browser suite, long Inception runs, and desktop texture-quality
+  experiments are outside this laptop smoke verification. The historical
+  GitHub CI status below remains a record of the older remote run.
+- Laptop launcher: `bash ../gl-bench/start-laptop.sh` from this repository, or
+  `bash ./start-laptop.sh` from the `gl-bench` launcher workspace. It selects
+  the project-specific Node runtime and serves the app on port 8080.
+- Optional CPU workbench: add `--trainer` to the launcher (port 7860).
+- Proposed future feature work is saved in `ROADMAP.md` under "Proposed laptop
+  track". The user wants non-training features and has deferred desktop
+  training experiments. No features in that proposed track were implemented.
+- The desktop's `/tmp/nca-tile-test/` experiment files are still separate from
+  this checkout. They are not needed for the proposed laptop feature work.
+- The optional MI-GAN model was already present locally and is included in the
+  successful laptop build.
+
 ## Resume on your laptop
 
 ```sh

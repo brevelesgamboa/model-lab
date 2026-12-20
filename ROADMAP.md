@@ -2,6 +2,66 @@
 
 Development roadmap focusing on expanding Neural Growth into a high-fidelity, interactive, and audio-reactive cellular synthesis engine.
 
+## Proposed laptop track — December 20, 2026
+
+The handoff branch is available on the laptop. This track is a plan for future
+feature work; its features have not been implemented. Use the bundled
+checkpoints for small previews. JavaScript, UI, storage, import/export, and
+compatibility work can be developed without training new weights. Neural
+Growth previews still need WebGL2; the laptop does not need a training GPU.
+
+### Suggested order
+
+| Order | Feature | First deliverable | Acceptance check |
+| --- | --- | --- | --- |
+| 1 | Portable project files | Export and import a versioned project containing the selected checkpoint, seed, parameters, LFO/audio routes, thumbnail, and any required uploaded assets. Start with restoring the setup; describe that clearly in the UI. | Export on one browser and import into a fresh browser profile. The same controls and required assets load without training or relying on the old browser's storage. |
+| 2 | Snapshot comparison | Pin a saved snapshot beside the current canvas, with a before/after slider and a single-click replacement of the reference. | The reference remains unchanged while the current model changes. Comparing snapshots creates no second live simulation and does not advance a paused field. |
+| 3 | Saved Runs organization | Add editable names/notes, search, tags, and duplicate actions to Saved Runs. Reuse the existing pattern gallery rather than creating another pattern browser. | Names and tags survive reload; search and duplicate preserve the original record and its settings; deletion keeps the current confirmation behavior. |
+| 4 | Laptop preview mode | Add an explicit low-power profile with a small preview, a 15/30 FPS cap, and background work paused when hidden. Keep simulation-grid changes an explicit user choice. | Navigation and screenshots preserve simulation state. The profile works with existing models at small sizes and reports measured performance without promising a dedicated GPU. |
+
+Portable projects are the recommended starting point because they make future
+moves between desktop and laptop reliable. Snapshot comparison is the next
+creative feature: it helps judge palettes, geometry, photo anchors, and existing
+trained patterns with little extra rendering cost.
+
+### Implementation boundaries
+
+- Saved Runs currently stores parameters, modulation, and a thumbnail in
+  `assets/js/core/experiment-store.js`; CSV export lives in
+  `assets/js/archive/archive-controller.js`. A complete, importable project
+  bundle is a new feature.
+- Treat setup restoration and exact simulation continuation as separate
+  capabilities. Exact continuation would additionally need the grid, barriers,
+  orientation, source photo, and relevant clock/history state serialized and
+  restored. Label the first version accurately.
+- Keep custom checkpoint validation through the existing Texture NCA contract.
+  Validate imported project versions, size limits, parameters, and missing
+  assets before replacing the current project.
+- Use IndexedDB for larger image/checkpoint payloads instead of putting them
+  into the current localStorage run list. Preserve existing saved records
+  during migration.
+- Keep new storage and import logic independently testable on CPU. Use browser
+  smoke tests with bundled checkpoints for the visible flows.
+- Gallery search/favorites, rewind and patterned brushes, photo seeding/anchors,
+  the vitality HUD, Texture Trainer, and low/mid/high audio routing already
+  exist. Reconcile the historical milestones below with current behavior
+  before selecting another feature.
+
+### Next-session starting point
+
+1. Open `tools/offline-trainer/HANDOFF.md` for the restored branch and laptop
+   verification notes.
+2. Create a feature branch from the verified laptop baseline, keeping the
+   trainer quality experiments available for the desktop.
+3. Design the portable-project v1 schema and import preview first. Decide which
+   assets are embedded and which are reported as missing before implementing
+   the export/import controls.
+4. After that feature passes its roundtrip checks, implement snapshot comparison.
+
+Long texture-training runs, ROCm tuning, and the desktop's experimental
+`/tmp/nca-tile-test/` checkpoints can wait until the desktop is available. They
+are not prerequisites for this track.
+
 ## Completed Milestones
 
 - Custom Model Library: Integrated 22 curated custom NCA models (25 Originals total, 91 patterns overall) across ambientCG, NASA, Wikimedia, and DTD sources.

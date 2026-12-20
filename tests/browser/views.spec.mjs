@@ -649,7 +649,7 @@ test("Texture Trainer local workbench crops, stops, exports, and imports into La
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
   await expect(page.locator("#accelerator")).toContainText("CPU");
-  await expect(page.locator("#cropMeta")).not.toHaveText("No image selected");
+  await expect(page.locator("#training_mode")).toHaveValue("bounded-float");
   await page.locator("#targetFile").setInputFiles(await textureImageFile(page));
   await expect(page.locator("#cropMeta")).toContainText("256 × 128");
   await page.locator("#cropSize").evaluate((input) => {
@@ -697,6 +697,7 @@ test("Texture Trainer local workbench crops, stops, exports, and imports into La
   expect(checkpoint.format).toBe("latent-field-texture-nca-v1");
   expect(checkpoint.name).toBe("Local UI Browser Smoke");
   expect(checkpoint.source.quantization).toBe("RGBA8-STE");
+  expect(checkpoint.source.training_mode).toBe("bounded-float");
   expect(checkpoint.source.vgg_layer_weights).toEqual([1, 2, 1, 0, 0]);
   expect(checkpoint.source.vgg_padding).toBe("reflect");
   expect(checkpoint.source.rgb_overflow_weight).toBe(0.02);

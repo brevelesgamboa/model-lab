@@ -706,7 +706,7 @@ test("Growth controls, switching, navigation and viewport changes preserve GPU s
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await selectGrowth(page);
-  await expect(page.locator(".modulation-toggle:visible")).toHaveCount(15);
+  await expect(page.locator(".modulation-toggle:visible")).toHaveCount(16);
   await expect(page.locator("#save-gif")).toBeDisabled();
   await expect(page.locator("#run-experiment")).toBeEnabled();
   await expect(page.locator("#randomize-all")).toBeHidden();
@@ -850,7 +850,7 @@ test("pointer disturbance uses the displayed field's bottom-up coordinates", asy
   );
   await expect
     .poll(() => page.evaluate(() => window.__lastDisturbance))
-    .toEqual([128, 192, 16]);
+    .toEqual([128, 192, 16, "erase", { brushPattern: "soft", patternScale: 4 }]);
   await page.evaluate(async () => {
     const { NeuralGrowthModel } =
       await import("/assets/js/models/neural-growth.js");
@@ -868,7 +868,7 @@ test("pointer disturbance uses the displayed field's bottom-up coordinates", asy
   );
   await expect
     .poll(() => page.evaluate(() => window.__lastDisturbance))
-    .toEqual([179, 134, 16]);
+    .toEqual([179, 134, 16, "erase", { brushPattern: "soft", patternScale: 4 }]);
   await page.evaluate(async () => {
     const { NeuralGrowthModel } =
       await import("/assets/js/models/neural-growth.js");
@@ -1648,9 +1648,10 @@ test("procedural brush patterns match CPU coverage, erase stages and mask/draw f
       fill(20);
       r.disturb(0, 0, radius, "freeze", { brushPattern: pattern, patternScale: scale });
       const mask = read(r.barrier);
-      // Toroidal dab: compare all mask cells to the CPU coverage reference.
+      // Freeze includes the soft circle's outer boundary; painting stays soft.
+      const barrierPattern = pattern === "soft" ? "solid" : pattern;
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        const coverage = brushCoverage(x, y, 0, 0, radius, n, pattern, scale);
+        const coverage = brushCoverage(x, y, 0, 0, radius, n, barrierPattern, scale);
         if (Math.abs(coverage - 0.001) < 1e-5) continue;
         if (mask[(y * n + x) * 4] !== (coverage >= 0.001 ? 255 : 0)) failures.push([pattern, x, y]);
       }
