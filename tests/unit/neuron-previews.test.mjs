@@ -563,3 +563,68 @@ test("all requested stem endpoints exist in the exact bundled graph", async () =
     );
   }
 });
+
+test("standalone graph ownership deduplicates loads and disposes exactly once", async () => {
+  let loads = 0,
+    releases = 0;
+  const graph = {
+    dispose() {
+      releases++;
+    },
+  };
+  const provider = new NeuronPreviewProvider();
+  provider.getTensorFlow = async () => ({
+    async loadGraphModel() {
+      loads++;
+      return graph;
+    },
+  });
+  assert.deepEqual(
+    await Promise.all([provider.ensureModel(), provider.ensureModel()]),
+    [graph, graph],
+  );
+  assert.equal(loads, 1);
+  await provider.dispose();
+  await provider.dispose();
+  assert.equal(releases, 1);
+});
+
+test("provider disposal fences and releases a graph arriving after an async load", async () => {
+  let finish,
+    releases = 0;
+  const provider = new NeuronPreviewProvider();
+  provider.getTensorFlow = async () => ({
+    loadGraphModel() {
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    },
+  });
+  const loading = provider.ensureModel();
+  while (!finish) await Promise.resolve();
+  const disposal = provider.dispose();
+  finish({
+    dispose() {
+      releases++;
+    },
+  });
+  assert.equal(await loading, null);
+  await disposal;
+  assert.equal(releases, 1);
+  assert.equal(provider._model, null);
+});
+
+test("provider leaves a borrowed graph alive", async () => {
+  let releases = 0;
+  const graph = {
+    dispose() {
+      releases++;
+    },
+  };
+  const provider = new NeuronPreviewProvider({
+    getInceptionModel: () => ({ model: graph }),
+  });
+  assert.equal(await provider.ensureModel(), graph);
+  await provider.dispose();
+  assert.equal(releases, 0);
+});

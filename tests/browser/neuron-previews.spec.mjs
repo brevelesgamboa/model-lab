@@ -13,11 +13,11 @@ test("real Inception feature previews encode 64px WebP without retaining tensors
 }) => {
   test.setTimeout(180_000);
   const result = await page.evaluate(async () => {
-    const { InceptionDreamModel } =
-      await import("/assets/js/models/inception-dream.js");
+    const { NeuronPreviewProvider } =
+      await import("/assets/js/models/neural-growth/neuron-preview-provider.js");
     const { generateNeuronPreview } =
       await import("/assets/js/models/neural-growth/neuron-preview-provider.js");
-    const owner = new InceptionDreamModel();
+    const owner = new NeuronPreviewProvider();
     let timer;
     try {
       const model = await owner.ensureModel();
@@ -77,13 +77,6 @@ async function installPreviewFixture(page, { bundled = false } = {}) {
   await page.evaluate(async (useBundled) => {
     const { NeuronPreviewProvider } =
       await import("/assets/js/models/neural-growth/neuron-preview-provider.js");
-    const { InceptionDreamModel } =
-      await import("/assets/js/models/inception-dream.js");
-    const render = InceptionDreamModel.prototype.render;
-    InceptionDreamModel.prototype.render = function (...args) {
-      window.__previewOwner = this;
-      return render.apply(this, args);
-    };
     const loadBundled = NeuronPreviewProvider.prototype.loadBundledPreviews;
     NeuronPreviewProvider.prototype.loadBundledPreviews = async function () {
       window.__previewBridge = this;
@@ -131,15 +124,21 @@ async function installPreviewFixture(page, { bundled = false } = {}) {
   }, bundled);
 }
 
-async function openDream(page) {
-  await page.locator("#model-select").selectOption("inception-dream");
-  await expect(page.locator("#neural-dream-tools")).toBeVisible();
-  await expect(page.locator(".neuron-gallery")).toBeVisible();
+async function openLibrary(page) {
+  await page.locator('[data-view="about"]').click();
+  await expect(
+    page.locator("#neuron-preview-library .neuron-gallery"),
+  ).toBeVisible();
+}
+
+async function reloadBeforeLibrary(page) {
+  // Reload from Lab so fixtures attach before the About library is constructed.
+  await page.goto("/");
+  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
 }
 
 async function field(page) {
   return page.evaluate(() => ({
-    steps: window.__previewOwner.totalSteps,
     image: document.getElementById("output-canvas").toDataURL(),
     parameters: [
       ...document.querySelectorAll(
@@ -155,7 +154,7 @@ test("obsolete previews stay hidden and failed previews offer a working retry", 
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await installPreviewFixture(page);
-  await openDream(page);
+  await openLibrary(page);
   await page.evaluate(() => {
     window.__slowChannel = 21;
   });
@@ -218,7 +217,7 @@ test("bundled Fourier previews render without downloading Inception weights", as
     if (/models\/inception\/.*\.bin/.test(request.url()))
       weights.push(request.url());
   });
-  await openDream(page);
+  await openLibrary(page);
   const dialog = await browsePreviews(page);
   await showAvailablePreviews(dialog);
   await expect(
@@ -317,7 +316,7 @@ test("saved neuron previews survive reload, respect opt-out, and can be cleared"
       weights.push(request.url());
   });
   await installPreviewFixture(page, { bundled: true });
-  await openDream(page);
+  await openLibrary(page);
   const original = await generateManualPreview(page, 501);
   let dialog = await browsePreviews(page);
   await expect(dialog.getByLabel("Save previews on this device")).toBeChecked();
@@ -325,8 +324,7 @@ test("saved neuron previews survive reload, respect opt-out, and can be cleared"
     dialog.locator(".neuron-explorer__cache [role=status]"),
   ).toContainText("1 saved");
 
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page, { bundled: true });
   // Reusing a preview must work even when generation/model loading is unavailable.
   await page.evaluate(async () => {
@@ -336,7 +334,7 @@ test("saved neuron previews survive reload, respect opt-out, and can be cleared"
       throw new Error("Unexpected Inception load");
     };
   });
-  await openDream(page);
+  await openLibrary(page);
   dialog = await browsePreviews(page);
   const card = dialog.locator('[data-layer="mixed_6c"][data-channel="501"]');
   await expect(card.locator("img")).toHaveAttribute("src", original);
@@ -354,10 +352,9 @@ test("saved neuron previews survive reload, respect opt-out, and can be cleared"
   dialog = await browsePreviews(page);
   await dialog.getByLabel("Save previews on this device").uncheck();
 
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page, { bundled: true });
-  await openDream(page);
+  await openLibrary(page);
   dialog = await browsePreviews(page);
   await expect(
     dialog.getByLabel("Save previews on this device"),
@@ -378,10 +375,9 @@ test("saved neuron previews survive reload, respect opt-out, and can be cleared"
     dialog.locator(".neuron-explorer__cache [role=status]"),
   ).toContainText("cleared");
 
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page, { bundled: true });
-  await openDream(page);
+  await openLibrary(page);
   dialog = await browsePreviews(page);
   await expect(dialog.getByLabel("Save previews on this device")).toBeChecked();
   await showAvailablePreviews(dialog);
@@ -396,7 +392,7 @@ test("stem channels use exact bounds and saved previews survive reload", async (
   page,
 }) => {
   await installPreviewFixture(page, { bundled: true });
-  await openDream(page);
+  await openLibrary(page);
   for (const [name, lastChannel] of [
     ["Conv2d_4a_3x3", 191],
     ["Conv2d_3b_1x1", 79],
@@ -418,10 +414,9 @@ test("stem channels use exact bounds and saved previews survive reload", async (
   await expect(
     dialog.locator(".neuron-explorer__cache [role=status]"),
   ).toContainText("1 saved");
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page, { bundled: true });
-  await openDream(page);
+  await openLibrary(page);
   const restored = await browsePreviews(page);
   await showAvailablePreviews(restored);
   await expect(
@@ -437,7 +432,7 @@ test("clearing saved previews also fences saves from generation already in fligh
   page,
 }) => {
   await installPreviewFixture(page);
-  await openDream(page);
+  await openLibrary(page);
   await generateManualPreview(page, 501);
   await page.evaluate(() => {
     window.__slowChannel = 502;
@@ -467,10 +462,9 @@ test("clearing saved previews also fences saves from generation already in fligh
       () => window.__previewBridge.previewStorage.status.count,
     ),
   ).toBe(0);
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page);
-  await openDream(page);
+  await openLibrary(page);
   const restored = await browsePreviews(page);
   await showAvailablePreviews(restored);
   await expect(page.locator(".neuron-explorer__card")).toHaveCount(0);
@@ -563,7 +557,7 @@ test("restricted storage and quota failures keep session previews usable", async
       return put.apply(this, args);
     };
   });
-  await openDream(page);
+  await openLibrary(page);
   await generateManualPreview(page, 501);
   let dialog = await browsePreviews(page);
   await expect(
@@ -576,8 +570,7 @@ test("restricted storage and quota failures keep session previews usable", async
   ).toBe(true);
   await page.evaluate(() => window.__restorePreviewStorage());
   await page.keyboard.press("Escape");
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page);
   await page.evaluate(() => {
     Object.defineProperty(window, "indexedDB", {
@@ -586,7 +579,7 @@ test("restricted storage and quota failures keep session previews usable", async
       },
     });
   });
-  await openDream(page);
+  await openLibrary(page);
   await generateManualPreview(page, 502);
   dialog = await browsePreviews(page);
   await expect(
@@ -604,7 +597,7 @@ test("browsing, inspecting, favorites and restored filters never generate withou
       weights.push(request.url());
   });
   await installPreviewFixture(page, { bundled: true });
-  await openDream(page);
+  await openLibrary(page);
   const initialDialog = await inspectPreview(page, 400);
   await initialDialog
     .getByRole("button", { name: "Close neuron explorer", exact: true })
@@ -641,10 +634,9 @@ test("browsing, inspecting, favorites and restored filters never generate withou
   expect(await page.evaluate(() => window.__previewCalls || [])).toEqual([]);
   expect(await field(page)).toEqual(before);
 
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page, { bundled: true });
-  await openDream(page);
+  await openLibrary(page);
   dialog = await browsePreviews(page);
   await expect(dialog.getByLabel("Explorer layer")).toHaveValue("mixed_7b");
   await expect(dialog.getByLabel("Preview collection")).toHaveValue("recent");
@@ -665,7 +657,7 @@ test("background ranges span pages, pause for user control, prioritize selected 
 }) => {
   test.setTimeout(90_000);
   await installPreviewFixture(page);
-  await openDream(page);
+  await openLibrary(page);
   const before = await field(page);
   let dialog = await browsePreviews(page);
   await dialog.locator(".neuron-explorer__background > summary").click();
@@ -754,10 +746,9 @@ test("background ranges span pages, pause for user control, prioritize selected 
   ).toBe(25);
   await expect(dialog).not.toBeVisible();
 
-  await page.reload();
-  await expect(page.locator("#render-state")).toHaveText("FRAME READY");
+  await reloadBeforeLibrary(page);
   await installPreviewFixture(page);
-  await openDream(page);
+  await openLibrary(page);
   dialog = await browsePreviews(page);
   await expect(dialog.getByLabel("Background batch scope")).toHaveValue(
     "range",
@@ -781,7 +772,7 @@ test("cancelling or clearing a background batch prevents further generation and 
   page,
 }) => {
   await installPreviewFixture(page);
-  await openDream(page);
+  await openLibrary(page);
   const dialog = await browsePreviews(page);
   await dialog.locator(".neuron-explorer__background > summary").click();
   await dialog.getByLabel("Background batch scope").selectOption("range");
@@ -843,11 +834,11 @@ test("cancelling or clearing a background batch prevents further generation and 
   ).toBeEnabled();
 });
 
-test("standalone Dream gallery previews channels without altering image or ascent settings", async ({
+test("About preview library leaves the lab image and settings intact", async ({
   page,
 }) => {
   await installPreviewFixture(page);
-  await openDream(page);
+  await openLibrary(page);
   const before = await field(page);
   let dialog = await inspectPreview(page, 1800, "mixed_7b");
   await expect(

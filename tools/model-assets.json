@@ -20,11 +20,6 @@
     "sha256": "6e8a5177fb7eb600f6b21f8f888d2a28acf2ad2687f49577ec0aedbee41270de"
   },
   {
-    "path": "models/digiface/digiface_decoder.onnx",
-    "bytes": 5264938,
-    "sha256": "d9e4883cd689734843f15e2ee0a16e64f5f98527cdc801d40ba87bf0c2788e7d"
-  },
-  {
     "path": "models/inception/model.json",
     "bytes": 164672,
     "sha256": "10256b8f8d3afd623a0ce762417a27e106c41f6f8582152fb32f6dcf03123849"

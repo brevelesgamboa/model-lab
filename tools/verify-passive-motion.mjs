@@ -55,7 +55,7 @@ try {
       inceptionRequests.push(request.url());
   });
   await page.goto(
-    `http://127.0.0.1:${server.address().port}/runtime-check.html`,
+    `http://127.0.0.1:${server.address().port}/assets/diagnostics/probe.html`,
   );
   const environment = await page.evaluate(async (size) => {
     const { TextureNcaRuntime } =

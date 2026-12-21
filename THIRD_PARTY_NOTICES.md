@@ -15,10 +15,9 @@ Generated runtime folders retain these license files. Development dependencies a
 
 Runtime licensing is separate from the rights to model weights and datasets.
 
-- DigiFace decoder: SHA-256 d9e4883cd689734843f15e2ee0a16e64f5f98527cdc801d40ba87bf0c2788e7d. The project author confirmed training from scratch on a DigiFace-1M subset, without an external pretrained checkpoint, on 2026-10-05. This is not an official Microsoft model. Weights are supplied under licenses/digiface-decoder-research.txt, not MIT. Keep models/digiface/NOTICE.txt with copies. Dataset agreement: https://github.com/microsoft/DigiFace1M/blob/main/LICENSE. Further provenance and limitations: DIGIFACE_INTEGRATION.md.
 - Inception graph: SHA-256 10256b8f8d3afd623a0ce762417a27e106c41f6f8582152fb32f6dcf03123849. Full shard inventory: tools/model-assets.json. The graph identifies InceptionV3/TF-Slim operations; this is not evidence of the checkpoint's original download source or license. Original checkpoint source, conversion history, and redistribution authority are not recorded.
 
-Inception rights remain an unresolved public-release blocker. DigiFace's self-trained origin is recorded, but release compliance with the dataset agreement still requires review. Neither model is represented as unrestricted open-source weights.
+The shared Inception graph's rights remain an unresolved public-release blocker. It is not represented as unrestricted open-source weights. The standalone Inception Dream and DigiFace adapters and DigiFace weights have been retired; historical verification documents are preserved.
 
 ## Texture NCA (Neural Growth)
 
@@ -44,7 +43,7 @@ Inception rights remain an unresolved public-release blocker. DigiFace's self-tr
 
 Vesicle Study is a published reference, not an original gl-bench checkpoint.
 Upstream terms do not independently establish all original training-data rights.
-The separate Inception and DigiFace release review remains outstanding.
+The separate Inception release review remains outstanding.
 
 ## Other external resources
 
@@ -71,7 +70,7 @@ not a numerical implementation of their cortical neural-field equations.
 
 Google Fonts supplies Gajraj One and IBM Plex Mono/Sans via optional network stylesheets; local system fonts provide fallbacks. Wikimedia Commons search returns individually licensed media; attribution/license metadata must be retained and reviewed per asset. User-provided images and browser-trained models remain the user's responsibility.
 
-Runtime licenses do not grant rights to either model's weights or training data.
+Runtime licenses do not grant rights to model weights or training data.
 
 ## Optional MI-GAN inpainter
 
@@ -88,3 +87,16 @@ The pipeline takes uint8 NCHW RGB and a uint8 mask (255 known, 0 missing), not
 normalized floats. It was designed for flat-image inpainting; a large 360 fill
 may repeat textures or invent implausible content. The renderer enforces rear
 and pole continuity separately.
+
+## Neural Re-Synthesis study scenes and future packs
+
+The three SVG studies in `assets/studies/neural-resynthesis/` are original
+gl-bench procedural vector drawings under MIT; see their `NOTICE.md`. No
+external photos, fonts, or weights are embedded in them. Commons selections
+retain each result's attribution and source/license link in the session.
+
+Milestone A includes Shader Baseline and local pack integrity/storage tooling,
+not diffusion weights. The pack schema names prospective DreamShaper 8 LCM /
+SD 1.5 VAE and optional ADCSR components, but records no verified revisions,
+hashes, licenses, redistribution permission, or graph compatibility for them.
+Those must be established before enabling public downloads or neural execution.

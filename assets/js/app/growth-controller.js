@@ -1,3 +1,4 @@
+import { loadCorsImage as loadRemoteGuideImage } from "../core/image-source.js";
 // Route-local interactions only. Playback remains owned by the app controller.
 import {
   setBrushRailVisible,
@@ -77,39 +78,6 @@ function saveStorageJson(key, data) {
   } catch (_) {}
 }
 
-function loadRemoteGuideImage(url, signal) {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.crossOrigin = "anonymous";
-    image.referrerPolicy = "no-referrer";
-    const detach = () => {
-      image.onload = image.onerror = null;
-      signal.removeEventListener("abort", abort);
-    };
-    const abort = () => {
-      detach();
-      image.src = "";
-      reject(new DOMException("Aborted", "AbortError"));
-    };
-    if (signal.aborted) return abort();
-    signal.addEventListener("abort", abort, { once: true });
-    image.onload = () => {
-      detach();
-      if (!image.naturalWidth || !image.naturalHeight) {
-        image.src = "";
-        reject(new Error("The remote image has empty dimensions."));
-        return;
-      }
-      resolve(image);
-    };
-    image.onerror = () => {
-      detach();
-      image.src = "";
-      reject(new Error("Could not load this Commons image with CORS."));
-    };
-    image.src = url;
-  });
-}
 
 export function createGrowthController({
   elements,

@@ -16,7 +16,6 @@ await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
 for (const relative of [
   "index.html",
-  "runtime-check.html",
   "LICENSE",
   "licenses",
   "THIRD_PARTY_NOTICES.md",
@@ -26,7 +25,11 @@ for (const relative of [
     recursive: true,
   });
 }
-for (const relative of ["assets/css", "assets/js"]) {
+for (const relative of [
+  "assets/css",
+  "assets/js",
+  "assets/studies/neural-resynthesis",
+]) {
   await cp(path.join(root, relative), path.join(destination, relative), {
     recursive: true,
   });
@@ -35,11 +38,9 @@ const modelAssets = JSON.parse(
   await readFile(path.join(root, "tools/model-assets.json"), "utf8"),
 );
 const staticFiles = [
+  "assets/diagnostics/probe.html",
   "models/neural-growth/NOTICE.md",
   ...modelAssets.map((entry) => entry.path),
-  "models/digiface/README.txt",
-  "models/digiface/model-info.json",
-  "models/digiface/NOTICE.txt",
   "assets/vendor/onnxruntime/ort.webgpu.bundle.min.mjs",
   "assets/vendor/onnxruntime/ort.wasm.bundle.min.mjs",
   "assets/vendor/onnxruntime/ort-wasm-simd-threaded.asyncify.wasm",

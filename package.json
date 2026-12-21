@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Local generative graphics with fractal fields, InceptionV3 feature visualization, and optional browser training.",
+  "description": "Local generative graphics with progressive still-image re-synthesis, neural growth, and optional browser training.",
   "scripts": {
     "prepare:ort": "node tools/prepare-ort.mjs",
     "check": "node tools/check.mjs && npm run lint",

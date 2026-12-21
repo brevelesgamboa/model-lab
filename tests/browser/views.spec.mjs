@@ -584,7 +584,7 @@ test("Wikimedia Commons search upgrades selected texture to full resolution and 
 
 test("About has useful model cards and working Lab links", async ({ page }) => {
   await page.locator('[data-view="about"]').click();
-  await expect(page.locator(".about-card")).toHaveCount(8);
+  await expect(page.locator(".about-card")).toHaveCount(7);
   await expect(
     page.locator(
       "#view-about code, #view-about .panel-code, #view-about .eyebrow",

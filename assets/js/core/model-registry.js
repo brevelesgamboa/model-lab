@@ -1,8 +1,7 @@
 import { NeuronPreviewProvider } from "../models/neural-growth/neuron-preview-provider.js";
-import { DigiFaceVaeModel } from "../models/digiface-vae.js";
+import { NeuralResynthesisModel } from "../models/neural-resynthesis.js";
 import { createGpuModels } from "../models/gpu-fields.js";
 import { FractalFunctionModel } from "../models/fractal-functions.js";
-import { InceptionDreamModel } from "../models/inception-dream.js";
 import { NeuralGrowthModel } from "../models/neural-growth.js";
 import { CorticalTopographyModel } from "../models/cortical-topography.js";
 import { CorticalDreamDomeModel } from "../models/cortical-dream-dome.js";
@@ -16,19 +15,12 @@ const MODEL_ALIASES = new Map([
 
 export class ModelRegistry {
   constructor() {
-    let inceptionDream;
-    this.neuronPreviews = new NeuronPreviewProvider({
-      getInceptionModel: () => inceptionDream,
-    });
-    inceptionDream = new InceptionDreamModel({
-      onModelReady: (model) => this.neuronPreviews.onModelReady(model),
-    });
+    this.neuronPreviews = new NeuronPreviewProvider();
     const neuralGrowth = new NeuralGrowthModel();
     this.models = [
       ...createGpuModels(),
       new FractalFunctionModel(),
-      new DigiFaceVaeModel(),
-      inceptionDream,
+      new NeuralResynthesisModel(),
       neuralGrowth,
       new CorticalTopographyModel(),
       new CorticalDreamDomeModel(),

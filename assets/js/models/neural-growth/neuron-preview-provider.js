@@ -1,6 +1,7 @@
-// On-demand feature previews shared with standalone Inception Dream.
+// On-demand Inception feature previews with explicit graph ownership.
 import { ensureTensorFlow } from "../../training/tf-runtime.js";
-import { calcTvLoss } from "../inception-dream.js";
+import { calcTvLoss } from "./tv-loss.js";
+import { cachedModelFetch } from "../../core/local-model-cache.js";
 import {
   NeuronPreviewCache,
   NEURON_PREVIEW_CACHE_LIMIT,
@@ -181,6 +182,7 @@ export class NeuronPreviewProvider {
   } = {}) {
     this._getInceptionModel = getInceptionModel;
     this._model = null;
+    this._ownsModel = false;
     this._loadingPromise = null;
     this.previewCache = new Map();
     this._generatePreview = generatePreview;
@@ -667,44 +669,40 @@ export class NeuronPreviewProvider {
   }
 
   async ensureModel() {
+    if (this.disposed) return null;
     if (this._model) return this._model;
     if (this._loadingPromise) return this._loadingPromise;
-
     this._loadingPromise = (async () => {
-      // 1. Try to reuse model from InceptionDreamModel instance if available
-      const dreamModel = this._getInceptionModel?.();
-      if (dreamModel) {
-        if (dreamModel.model) {
-          this._model = dreamModel.model;
-          return this._model;
-        }
-        if (typeof dreamModel.ensureModel === "function") {
-          const model = await dreamModel.ensureModel();
-          this._model = model;
-          return this._model;
-        }
+      const owner = this._getInceptionModel?.();
+      let model = owner?.model;
+      let owned = false;
+      if (!model && typeof owner?.ensureModel === "function")
+        model = await owner.ensureModel();
+      if (!model) {
+        const tf = await this.getTensorFlow();
+        if (this.disposed) return null;
+        model = await tf.loadGraphModel(
+          new URL("../../../../models/inception/model.json", import.meta.url)
+            .href,
+          { streamWeights: true, fetchFunc: cachedModelFetch },
+        );
+        owned = true;
       }
-
-      // 2. Standalone fallback loader
-      const tf = await this.getTensorFlow();
-      this._model = await tf.loadGraphModel("./models/inception/model.json", {
-        streamWeights: true,
-      });
-      return this._model;
+      if (this.disposed) {
+        if (owned) model?.dispose();
+        return null;
+      }
+      this._model = model;
+      this._ownsModel = owned;
+      return model;
     })().finally(() => {
       this._loadingPromise = null;
     });
-
-    const model = await this._loadingPromise;
-    if (this.disposed) {
-      this._model = null;
-      return null;
-    }
-    this.onModelReady(model);
-    return model;
+    return this._loadingPromise;
   }
 
   dispose() {
+    if (this.disposed) return this._disposePromise;
     this.cancelBackgroundPreviews();
     this.disposed = true;
     this._previewAbort.abort();
@@ -722,7 +720,15 @@ export class NeuronPreviewProvider {
     this._backgroundPreviewListeners.clear();
     this.previewStorage.dispose();
     this.previewCache.clear();
+    const graph = this._ownsModel ? this._model : null;
     this._model = null;
-    this._loadingPromise = null;
+    this._ownsModel = false;
+    // A graph loaded after disposal is released by ensureModel. An active
+    // generator must settle before its owned graph can safely be destroyed.
+    this._disposePromise = Promise.allSettled([
+      this._previewTask,
+      this._loadingPromise,
+    ]).then(() => graph?.dispose());
+    return this._disposePromise;
   }
 }

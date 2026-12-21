@@ -7,8 +7,6 @@ import { defaultLfoConfig } from "../core/lfo.js";
 import { getAudioRoute } from "../core/modulation-matrix.js";
 import { supportsModulation } from "../core/model-contract.js";
 import { modulationIsActive } from "../ui/modulation-panel.js";
-import { createNeuronGallery } from "../ui/neuron-gallery.js";
-import { CURATED_NEURONS } from "../models/neural-growth/neuron-archetypes.js";
 import {
   GROWTH_BRUSH_KEYS,
   GROWTH_CONTROL_SECTIONS,
@@ -138,7 +136,6 @@ export function createControlsController({
   elements,
   controlElements,
   getModel,
-  neuronPreviews,
   getParameters,
   getLfoState,
   onPreset,
@@ -149,7 +146,6 @@ export function createControlsController({
   onModulationOpen,
 }) {
   let presetSelect = null;
-  let neuronGallery = null;
   const sectionsKey = "gl-bench:control-sections";
   let sectionState = {};
   try {
@@ -272,7 +268,6 @@ export function createControlsController({
     const currentModel = getModel();
     const currentParameters = getParameters();
     const currentLfoState = getLfoState();
-    neuronGallery?.dispose();
     for (const section of elements.parameterControls.querySelectorAll(
       ".control-section",
     )) {
@@ -288,7 +283,6 @@ export function createControlsController({
     elements.parameterControls.replaceChildren();
     controlElements.clear();
     presetSelect = null;
-    neuronGallery = null;
 
     renderPresetControl();
 
@@ -332,15 +326,6 @@ export function createControlsController({
         sectionContents.get("pattern")?.append(elements.growthTools);
         sectionContents.get("photo-guide")?.append(elements.growthPhotoTools);
       }
-    }
-
-    if (currentModel.id === "inception-dream") {
-      neuronGallery = createNeuronGallery({
-        neurons: CURATED_NEURONS,
-        parameters: { targetLayer: "mixed_6c", targetChannel: -1 },
-        previewBridge: neuronPreviews,
-      });
-      elements.parameterControls.append(neuronGallery.element);
     }
 
     const definitions =

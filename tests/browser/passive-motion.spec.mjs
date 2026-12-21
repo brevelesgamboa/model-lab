@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test("passive transport matches spatial sampling across all twelve channels and packing seams", async ({
   page,
 }) => {
-  await page.goto("/runtime-check.html");
+  await page.goto("/assets/diagnostics/probe.html");
   const results = await page.evaluate(async () => {
     const { TextureNcaRuntime } =
       await import("/assets/js/models/neural-growth/runtime.js");
@@ -100,7 +100,7 @@ test("passive transport matches spatial sampling across all twelve channels and 
 test("zero flow is an exact no-op and experimental transport releases its resources", async ({
   page,
 }) => {
-  await page.goto("/runtime-check.html");
+  await page.goto("/assets/diagnostics/probe.html");
   const result = await page.evaluate(async () => {
     const { TextureNcaRuntime } =
       await import("/assets/js/models/neural-growth/runtime.js");

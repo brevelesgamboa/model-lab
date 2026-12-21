@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="384" viewBox="0 0 512 384">
+<!-- Original gl-bench study scene; MIT, see NOTICE.md. No external resources. -->
+<defs><linearGradient id="wall" x2="1" y2="1"><stop stop-color="#b7c9c7"/><stop offset="1" stop-color="#394f60"/></linearGradient><radialGradient id="fruit" cx=".3" cy=".25"><stop stop-color="#ffd299"/><stop offset=".6" stop-color="#cf633b"/><stop offset="1" stop-color="#723d30"/></radialGradient><linearGradient id="vase"><stop stop-color="#d9e4d0"/><stop offset=".35" stop-color="#fff9dc"/><stop offset="1" stop-color="#6c8c87"/></linearGradient></defs>
+<path fill="url(#wall)" d="M0 0h512v384H0z"/><path fill="#b09275" d="M0 280h512v104H0z"/>
+<ellipse cx="263" cy="311" rx="183" ry="22" fill="#283e45" opacity=".45"/>
+<path d="M99 288c-37-59-16-97 10-136V98h55v54c28 39 48 77 11 136Z" fill="url(#vase)"/>
+<ellipse cx="137" cy="99" rx="28" ry="6" fill="#3a625e"/>
+<path d="M136 98c-13-48 28-57 34-85M137 72C93 54 95 27 82 15" fill="none" stroke="#295c49" stroke-width="4"/>
+<ellipse cx="260" cy="280" rx="48" ry="44" fill="url(#fruit)"/><ellipse cx="339" cy="291" rx="43" ry="38" fill="url(#fruit)"/>
+<path d="m258 240 5-13m74 27 7-14" stroke="#363b26" stroke-width="5"/>
+<path d="m384 301 37-82 38 82Z" fill="#e9d8ae"/><path d="m421 219 9 82h29Z" fill="#947b5a"/>
+</svg>

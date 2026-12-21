@@ -10,11 +10,6 @@ call npm ci
 if errorlevel 1 exit /b 1
 
 :runtimes_ready
-if not exist models\digiface\digiface_decoder.onnx (
-  echo ERROR: models\digiface\digiface_decoder.onnx is missing.
-  echo The default DigiFace model is required by this release.
-  exit /b 1
-)
 call npm run build
 if errorlevel 1 exit /b 1
 call npm start

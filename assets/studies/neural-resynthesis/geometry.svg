@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="384" viewBox="0 0 512 384">
+<!-- Original gl-bench study scene; MIT, see NOTICE.md. No external resources. -->
+<defs><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#d6ddd9" stroke-width="1"/></pattern></defs>
+<path fill="#f2efe6" d="M0 0h512v384H0z"/><path fill="url(#grid)" d="M0 0h512v384H0z"/>
+<path fill="#172c36" d="M36 43h181v181H36z"/><circle cx="310" cy="134" r="90" fill="#ed684a"/>
+<path d="m257 328 99-155 109 155Z" fill="#176e70"/><circle cx="139" cy="285" r="53" fill="none" stroke="#dcb43d" stroke-width="18"/>
+<path d="M20 357h208M20 348h208M20 339h208" stroke="#182b33" stroke-width="2"/>
+<path d="M268 27h207M268 32h207M268 37h207" stroke="#fff" stroke-width="2"/>
+</svg>

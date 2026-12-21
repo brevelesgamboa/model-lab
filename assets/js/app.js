@@ -21,7 +21,9 @@ import {
   precisionFromStep,
   coerceRangeValue,
 } from "./app/controls-controller.js";
-import { createDreamController } from "./app/dream-controller.js";
+import { createResynthesisController } from "./app/resynthesis-controller.js";
+import { createNeuronGallery } from "./ui/neuron-gallery.js";
+import { CURATED_NEURONS } from "./models/neural-growth/neuron-archetypes.js";
 import { createGrowthController } from "./app/growth-controller.js";
 import { createCorticalController } from "./app/cortical-controller.js";
 import { createDomeController } from "./app/dome-controller.js";
@@ -91,6 +93,7 @@ const capabilities = detectCapabilities();
 const modelParameterState = new Map();
 const modelLfoState = new Map();
 const controlElements = new Map();
+let previewGallery = null;
 let currentModel = registry.getDefault();
 let currentParameters = {};
 let currentLfoState = {};
@@ -181,6 +184,17 @@ const navigation = createNavigationController({
     currentView = view;
     playback.sync();
     growthController.update();
+    resynthesisController.update();
+    if (view === "about" && !previewGallery) {
+      previewGallery = createNeuronGallery({
+        neurons: CURATED_NEURONS,
+        parameters: { targetLayer: "mixed_6c", targetChannel: -1 },
+        previewBridge: registry.neuronPreviews,
+      });
+      document
+        .getElementById("neuron-preview-library")
+        .append(previewGallery.element);
+    }
     if (view === "saved") archiveController.render();
     if (view === "experiments") void ncaTrainerController.refreshPanels();
     if (view === "lab") renderCurrentFrame({ forceAnalysis: true });
@@ -192,20 +206,15 @@ const withExclusiveCompute = (operation) =>
     await renderer.waitForIdle();
     return operation();
   });
-const dreamController = createDreamController({
+const resynthesisController = createResynthesisController({
   elements,
-  controlElements,
   getModel: () => currentModel,
+  getParameters: () => currentParameters,
+  getView: () => currentView,
   render: renderCurrentFrame,
-  setAnimation,
   setStatus,
-  withExclusiveCompute,
-  onParameterChange: (key, value) => {
-    currentParameters[key] = value;
-    modelParameterState.set(currentModel.id, deepClone(currentParameters));
-    markPresetCustom();
-  },
 });
+
 const growthController = createGrowthController({
   elements,
   getModel: () => currentModel,
@@ -221,7 +230,9 @@ const growthController = createGrowthController({
     baseParameters: currentParameters,
     routes: audioMatrixForModel(currentModel.id),
     renderedParameters: latestRender?.effectiveParameters,
-    renderAgeMs: latestRender ? performance.now() - latestRender.renderedAt : null,
+    renderAgeMs: latestRender
+      ? performance.now() - latestRender.renderedAt
+      : null,
     playing: playback.isActive(),
     busy: playback.isSuspended() || gifEncoding || hqRendering,
     audioEffects: currentModel.getAudioEffectDiagnostics?.() || null,
@@ -328,9 +339,6 @@ const controlsController = createControlsController({
     modelParameterState.set(currentModel.id, deepClone(currentParameters));
     markPresetCustom();
     invalidateCurrentRun("PARAMETERS CHANGED");
-    if (definition.key === "spatialFocus") {
-      dreamController.spatialMaskController?.onSpatialFocusSelect?.(value);
-    }
     if (currentModel.id === "neural-growth") {
       if (
         [
@@ -355,7 +363,6 @@ const controlsController = createControlsController({
   },
   onInfo: showParameterInfo,
   makeModulationPanel,
-  neuronPreviews: registry.neuronPreviews,
   onModulationOpen: () =>
     requestAnimationFrame(() =>
       updateEffectiveControlReadouts(effectiveParametersAt(lastTimeSeconds)),
@@ -380,8 +387,10 @@ function acceptRenderedFrame({
   const commonMetrics = model.getCanvasMetrics
     ? model.getCanvasMetrics(elements.canvas, shouldAnalyze)
     : canvasMetrics.read(elements.canvas, shouldAnalyze, {
-      modelId: model.id, frameId: frameCounter, ...model.getVitalityFrameContext?.(),
-    });
+        modelId: model.id,
+        frameId: frameCounter,
+        ...model.getVitalityFrameContext?.(),
+      });
   if (shouldAnalyze) lastAnalyzedAt = now;
   latestRender = {
     renderedAt: now,
@@ -411,7 +420,9 @@ function acceptRenderedFrame({
   elements.renderState.textContent = failed
     ? "MODEL ERROR"
     : processing
-      ? "FEATURE ASCENT"
+      ? model.id === "neural-resynthesis"
+        ? "SHADER BASELINE"
+        : "PROCESSING"
       : result?.status === "waiting"
         ? model.state
         : activelyMoving && animationEnabled
@@ -419,7 +430,7 @@ function acceptRenderedFrame({
           : "FRAME READY";
   elements.renderState.classList.toggle("is-processing", processing);
   elements.modelBackend.textContent = `ARCHITECTURE: ${latestRender.backend}`;
-  dreamController.update();
+  resynthesisController.update();
   growthController.update();
   corticalController?.update();
   domeController?.update();
@@ -909,28 +920,11 @@ function syncRangeControl(definition, value, { render = true } = {}) {
       "echoDecay",
     ].includes(definition.key)
   ) {
-    controlsController.syncGuidance(["resonanceMode", "audioPreset", "palette"]);
-  }
-  if (
-    currentModel.id === "inception-dream" &&
-    [
-      "spotlightRadius",
-      "spotlightHardness",
-      "wandTolerance",
-      "wandRadius",
-      "edgeSensitivity",
-    ].includes(definition.key)
-  ) {
-    if (currentModel.spotlightState) {
-      if (definition.key === "spotlightRadius")
-        currentModel.spotlightState.radius = next;
-      if (definition.key === "spotlightHardness") {
-        currentModel.spotlightState.hardness = next;
-        currentModel.spotlightState.feather = 1.0 - next;
-      }
-    }
-    dreamController.spatialMaskController?.renderOverlay?.();
-    dreamController.spatialMaskController?.renderContextualOptions?.();
+    controlsController.syncGuidance([
+      "resonanceMode",
+      "audioPreset",
+      "palette",
+    ]);
   }
   if (render) renderCurrentFrame({ forceAnalysis: true });
 }
@@ -1069,10 +1063,6 @@ function updateFractalTools() {
       : "DRAG TO STEER";
 }
 
-function isDreamRoute(model = currentModel) {
-  return model?.id === "inception-dream";
-}
-
 function renderParameterControls() {
   controlsController.render();
   updateLfoCount();
@@ -1181,7 +1171,8 @@ function selectModel(modelId, { log = true, preserveTime = false } = {}) {
   }
 
   if (currentModel) {
-    currentModel.cancel?.();
+    if (currentModel.deactivate) currentModel.deactivate();
+    else currentModel.cancel?.();
     modelParameterState.set(currentModel.id, deepClone(currentParameters));
     modelLfoState.set(currentModel.id, deepClone(currentLfoState));
   }
@@ -1210,16 +1201,11 @@ function selectModel(modelId, { log = true, preserveTime = false } = {}) {
   invalidateCurrentRun();
 
   elements.modelSelect.value = currentModel.id;
-  const neuralDreamRoute = isDreamRoute(currentModel);
   const advancedSummary = elements.advancedControls.querySelector("summary");
-  if (advancedSummary)
-    advancedSummary.textContent = neuralDreamRoute
-      ? "FEATURE ASCENT CONTROLS"
-      : "MODEL CONTROLS";
+  if (advancedSummary) advancedSummary.textContent = "MODEL CONTROLS";
   const capture = captureCapabilities(currentModel);
   elements.inputActions.hidden =
-    neuralDreamRoute ||
-    (!capture.savedRun && currentModel.supportsRandomize === false);
+    !capture.savedRun && currentModel.supportsRandomize === false;
   elements.randomizeAll.hidden = currentModel.supportsRandomize === false;
   elements.runExperiment.disabled = !capture.savedRun;
   elements.runExperiment.title = capture.savedRun
@@ -1241,19 +1227,14 @@ function selectModel(modelId, { log = true, preserveTime = false } = {}) {
   elements.activeRoute.textContent = "ROUTE " + currentModel.name.toUpperCase();
   renderParameterControls();
   updateFractalTools();
-  dreamController.update();
+  resynthesisController.update();
   growthController.update();
   corticalController?.update();
   domeController?.update();
   updateAudioUi();
   resizeLiveCanvas({ render: false });
 
-  if (currentModel.id === "digiface-vae") {
-    setStatus(`${currentModel.name} CHECKING`);
-    elements.renderState.textContent = "MODEL CHECK";
-  } else {
-    setStatus(`${currentModel.name} LOADING`);
-  }
+  setStatus(`${currentModel.name} LOADING`);
 
   renderCurrentFrame({ forceAnalysis: true, timeSeconds: lastTimeSeconds });
   updateAnimationButton();
@@ -1476,9 +1457,18 @@ function animationLoop(timestamp) {
   const acceleratedFractal = isFractalRoute() && !fallback;
   const fallbackPenalty = fallback ? 35 : 0;
   const adaptiveCost = acceleratedFractal ? smoothedRenderMs * 1.05 : 0;
+  const viewportRate =
+    currentModel.id === "neural-resynthesis"
+      ? Number(currentParameters.viewportFps ?? 30)
+      : null;
   const frameInterval = Math.max(
     qualityProfile.frameInterval + fallbackPenalty,
     adaptiveCost,
+    viewportRate === null
+      ? 0
+      : viewportRate > 0
+        ? 1000 / viewportRate
+        : Infinity,
   );
   if (
     canRender &&
@@ -1830,14 +1820,33 @@ function navigate(view, updateHash = true) {
 
 function restoreRun(record) {
   if (gifEncoding || hqRendering || playback.isSuspended()) return;
+  if (["digiface-vae", "inception-dream"].includes(record?.modelId)) {
+    const replacement = registry.get("neural-resynthesis");
+    const safeParameters = defaultParameters(replacement);
+    const safeLfoState = defaultLfoState(replacement);
+    replacement.reset();
+    // selectModel saves the outgoing route, including a same-model restore.
+    if (currentModel === replacement) {
+      currentParameters = deepClone(safeParameters);
+      currentLfoState = deepClone(safeLfoState);
+    }
+    modelParameterState.set(replacement.id, safeParameters);
+    modelLfoState.set(replacement.id, safeLfoState);
+    restoreAudioMatrix(replacement.id, {});
+    setAnimation(false, { log: false });
+    selectModel(replacement.id, { log: false });
+    navigate("lab");
+    const message =
+      "This retired model now opens Neural Re-Synthesis with safe defaults. Your saved image and record are preserved.";
+    resynthesisController.explain(message);
+    terminal("RESTORE", message);
+    setStatus("Retired model opened in Neural Re-Synthesis with safe defaults");
+    return;
+  }
   const model = registry.get(record?.modelId);
   if (!model?.available) {
     const label = record?.modelName || record?.modelId || "Saved model";
-    terminal(
-      "RESTORE",
-      `${label} is no longer available`,
-      "warning",
-    );
+    terminal("RESTORE", `${label} is no longer available`, "warning");
     setStatus(`${label} is unavailable; use Texture Trainer`);
     navigate("experiments");
     return;
@@ -1938,25 +1947,6 @@ function attachEvents() {
     toggleAudioInput(setAnimation, terminal, setStatus, renderCurrentFrame),
   );
   initVisualizerUi(visualizerOverlay, elements, terminal, setStatus);
-  elements.neuralDreamImage.addEventListener(
-    "change",
-    dreamController.sourceChanged,
-  );
-  elements.loadNeuralDream.addEventListener("click", dreamController.loadModel);
-  elements.neuralDreamModeButtons.forEach((button) => {
-    button.addEventListener("click", () =>
-      dreamController.setMode(button.dataset.dreamMode),
-    );
-  });
-  elements.pauseNeuralDream?.addEventListener(
-    "click",
-    dreamController.togglePause,
-  );
-  elements.moreNeuralDream?.addEventListener(
-    "click",
-    dreamController.dreamMore,
-  );
-  elements.resetNeuralDream.addEventListener("click", dreamController.reset);
   elements.classicFractalView.addEventListener("change", () =>
     applyClassicFractalView(elements.classicFractalView.value),
   );
@@ -2101,4 +2091,6 @@ window.addEventListener("beforeunload", () => {
   archiveController.dispose();
   hqGallery.dispose();
   growthController.dispose();
+  resynthesisController.dispose();
+  previewGallery?.dispose();
 });

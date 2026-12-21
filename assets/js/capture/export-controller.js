@@ -79,7 +79,6 @@ export function createExportController({
 
   function updateModalLabels() {
     const model = getState().model;
-    const isDream = model?.id === "inception-dream";
     const capture = captureCapabilities(model);
     const radio2k = elements.exportOption2k?.querySelector(
       'input[type="radio"]',
@@ -102,22 +101,23 @@ export function createExportController({
       if (elements.exportNameCurrent)
         elements.exportNameCurrent.textContent = "CURRENT SNAPSHOT";
       if (elements.exportResCurrent)
-        elements.exportResCurrent.textContent = `${elements.canvas.width} × ${elements.canvas.height} (DISPLAY · ${model.simulationSize}² GRID)`;
-      if (elements.exportName2k) elements.exportName2k.textContent = "2K OUTPUT";
-      if (elements.exportName4k) elements.exportName4k.textContent = "4K OUTPUT";
+        elements.exportResCurrent.textContent =
+          model.id === "neural-resynthesis"
+            ? "Native completed pass · no extra inference"
+            : `${elements.canvas.width} × ${elements.canvas.height} (DISPLAY · ${model.simulationSize}² GRID)`;
+      if (elements.exportName2k)
+        elements.exportName2k.textContent = "2K OUTPUT";
+      if (elements.exportName4k)
+        elements.exportName4k.textContent = "4K OUTPUT";
       if (elements.exportRes2k)
-        elements.exportRes2k.textContent = "Not supported for this simulation";
+        elements.exportRes2k.textContent = "Not supported for this model";
       if (elements.exportRes4k)
-        elements.exportRes4k.textContent = "Not supported for this simulation";
+        elements.exportRes4k.textContent = "Not supported for this model";
       return;
     }
 
     if (elements.exportResCurrent) {
-      if (isDream && model.dreamCanvas?.width) {
-        elements.exportResCurrent.textContent = `${model.dreamCanvas.width} × ${model.dreamCanvas.height} (NATIVE PEAK)`;
-        if (elements.exportNameCurrent)
-          elements.exportNameCurrent.textContent = "CURRENT PEAK CANVAS";
-      } else if (model?.id === "neural-growth") {
+      if (model?.id === "neural-growth") {
         elements.exportResCurrent.textContent = `${elements.canvas.width} × ${elements.canvas.height} (DISPLAY · ${model.simulationSize || 256}² GRID)`;
         if (elements.exportNameCurrent)
           elements.exportNameCurrent.textContent = "CURRENT SNAPSHOT";
@@ -128,29 +128,7 @@ export function createExportController({
       }
     }
 
-    if (isDream && model.sourceImage) {
-      const srcW = model.sourceImage.width;
-      const srcH = model.sourceImage.height;
-      const aspect = srcW / srcH;
-      const w2k = aspect >= 1 ? 2048 : Math.max(1, Math.round(2048 * aspect));
-      const h2k = aspect >= 1 ? Math.max(1, Math.round(2048 / aspect)) : 2048;
-
-      if (elements.exportName2k)
-        elements.exportName2k.textContent = "2K TILED SYNTHESIS";
-      if (elements.exportRes2k)
-        elements.exportRes2k.textContent = `${w2k} × ${h2k} (TILED ASCENT)`;
-
-      if (elements.exportOption4k) {
-        const radio4k =
-          elements.exportOption4k.querySelector('input[type="radio"]');
-        if (radio4k) radio4k.disabled = false;
-        elements.exportOption4k.classList.remove("is-disabled");
-      }
-      if (elements.exportName4k)
-        elements.exportName4k.textContent = "100% NATIVE PHOTO";
-      if (elements.exportRes4k)
-        elements.exportRes4k.textContent = `${srcW} × ${srcH} (FULL RES TILED)`;
-    } else if (model?.id === "neural-growth") {
+    if (model?.id === "neural-growth") {
       if (elements.exportName2k)
         elements.exportName2k.textContent = "2K SQUARE";
       if (elements.exportRes2k)
@@ -158,8 +136,9 @@ export function createExportController({
       const maxTex = capabilities.maxTextureSize || 2048;
       const canDo4k = maxTex >= 4096;
       if (elements.exportOption4k) {
-        const radio4k =
-          elements.exportOption4k.querySelector('input[type="radio"]');
+        const radio4k = elements.exportOption4k.querySelector(
+          'input[type="radio"]',
+        );
         if (radio4k) radio4k.disabled = !canDo4k;
         elements.exportOption4k.classList.toggle("is-disabled", !canDo4k);
       }
@@ -180,8 +159,9 @@ export function createExportController({
       const maxTex = capabilities.maxTextureSize || 2048;
       const canDo4k = maxTex >= 4096;
       if (elements.exportOption4k) {
-        const radio4k =
-          elements.exportOption4k.querySelector('input[type="radio"]');
+        const radio4k = elements.exportOption4k.querySelector(
+          'input[type="radio"]',
+        );
         if (radio4k) radio4k.disabled = !canDo4k;
         elements.exportOption4k.classList.toggle("is-disabled", !canDo4k);
       }
@@ -211,7 +191,8 @@ export function createExportController({
     if (
       getState().hqRendering ||
       !captureCapabilities(getState().model).highResolution
-    ) return;
+    )
+      return;
     onBusyChange("hq", true);
     if (elements.hqRenders) elements.hqRenders.hidden = false;
     if (elements.hqStatus) elements.hqStatus.textContent = "PREPARING";
@@ -222,23 +203,7 @@ export function createExportController({
     const parameters = effectiveParametersAt(getState().time);
     const frameTime = getState().time;
     let { width, height } = highQualityDimensions(requestedSize);
-    if (model?.id === "inception-dream" && model.sourceImage) {
-      const srcW = model.sourceImage.width;
-      const srcH = model.sourceImage.height;
-      const aspect = srcW / srcH;
-      if (requestedSize === 4096) {
-        width = srcW;
-        height = srcH;
-      } else {
-        if (aspect >= 1) {
-          width = 2048;
-          height = Math.max(1, Math.round(2048 / aspect));
-        } else {
-          height = 2048;
-          width = Math.max(1, Math.round(2048 * aspect));
-        }
-      }
-    } else if (model?.id === "neural-growth") {
+    if (model?.id === "neural-growth") {
       const maxTex = capabilities.maxTextureSize || 2048;
       const targetDim = Math.min(requestedSize, maxTex);
       width = targetDim;
@@ -258,21 +223,6 @@ export function createExportController({
       setStatus("RENDERING " + width + " × " + height + " PNG");
 
       if (
-        model?.id === "inception-dream" &&
-        typeof model.renderHighRes === "function"
-      ) {
-        await model.renderHighRes(canvas, {
-          width,
-          height,
-          parameters,
-          onProgress: ({ current, total, percent }) => {
-            const statusText = `TILED ASCENT: ${current}/${total} (${percent}%)`;
-            if (elements.hqStatus) elements.hqStatus.textContent = statusText;
-            elements.renderState.textContent = `${percent}% TILED`;
-            setStatus(`${statusText} · ${width}×${height}`);
-          },
-        });
-      } else if (
         model?.statefulSimulation &&
         typeof model.renderSnapshot === "function"
       ) {
@@ -312,8 +262,7 @@ export function createExportController({
             elements.hqStatus.textContent = "SAVED IN BROWSER";
         } catch {
           hqGallery.addSession(record);
-          if (elements.hqStatus)
-            elements.hqStatus.textContent = "SESSION ONLY";
+          if (elements.hqStatus) elements.hqStatus.textContent = "SESSION ONLY";
         }
         await hqGallery.render();
       }
@@ -345,7 +294,8 @@ export function createExportController({
       !captureCapabilities(model).png ||
       getState().hqRendering ||
       getState().gifEncoding
-    ) return;
+    )
+      return;
     if (resolution === "current") {
       if (model?.statefulSimulation) {
         // Freeze the app clock and encode a private canvas. No simulation step,
@@ -360,54 +310,25 @@ export function createExportController({
           model.renderSnapshot(canvas);
           getVisualizerOverlay()?.compositeOnto(canvas);
           const blob = await canvasToPngBlob(canvas);
-          downloadBlob(blob, outputFilename("png", canvas.width, canvas.height));
-          setStatus(`PNG SNAPSHOT EXPORTED (${canvas.width} × ${canvas.height})`);
+          downloadBlob(
+            blob,
+            outputFilename("png", canvas.width, canvas.height),
+          );
+          setStatus(
+            `PNG SNAPSHOT EXPORTED (${canvas.width} × ${canvas.height})`,
+          );
         } catch (error) {
           terminal("PNG ERROR", error.message || String(error), "warning");
           setStatus("PNG SNAPSHOT FAILED");
         } finally {
           onBusyChange("hq", false);
-          renderCurrentFrame({ forceAnalysis: true, timeSeconds: getState().time });
+          renderCurrentFrame({
+            forceAnalysis: true,
+            timeSeconds: getState().time,
+          });
         }
         return;
       }
-      if (model?.id === "inception-dream" && model.dreamCanvas?.width) {
-        const dreamCanvas = model.dreamCanvas;
-        const canvas = document.createElement("canvas");
-        canvas.width = dreamCanvas.width;
-        canvas.height = dreamCanvas.height;
-        const ctx = canvas.getContext("2d", { alpha: false });
-        const fusionAlpha = Number(model.parameters?.detailFusion ?? 0.22);
-        if (typeof model.drawSharpenedContain === "function") {
-          model.drawSharpenedContain(
-            ctx,
-            dreamCanvas,
-            model.sourceImage || model.sourceCanvas,
-            canvas.width,
-            canvas.height,
-            fusionAlpha,
-          );
-        } else {
-          ctx.drawImage(dreamCanvas, 0, 0);
-        }
-        getVisualizerOverlay()?.compositeOnto(canvas);
-        const blob = await canvasToPngBlob(canvas);
-        const filename = outputFilename(
-          "png",
-          canvas.width,
-          canvas.height,
-        );
-        downloadBlob(blob, filename);
-        terminal(
-          "FILE",
-          `${filename} written (${canvas.width}×${canvas.height})`,
-        );
-        setStatus(
-          `PNG EXPORTED (${canvas.width} × ${canvas.height})`,
-        );
-        return;
-      }
-
       await renderCurrentFrame({
         forceAnalysis: true,
         timeSeconds: getState().time,

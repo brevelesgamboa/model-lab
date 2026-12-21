@@ -50,12 +50,13 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const neurons = await page.evaluate(
     async () =>
-      (await import("/assets/js/models/neural-growth/neuron-archetypes.js")).CURATED_NEURONS,
+      (await import("/assets/js/models/neural-growth/neuron-archetypes.js"))
+        .CURATED_NEURONS,
   );
   await page.evaluate(async () => {
-    const { InceptionDreamModel } =
-      await import("/assets/js/models/inception-dream.js");
-    window.__previewLibraryOwner = new InceptionDreamModel();
+    const { NeuronPreviewProvider } =
+      await import("/assets/js/models/neural-growth/neuron-preview-provider.js");
+    window.__previewLibraryOwner = new NeuronPreviewProvider();
     await window.__previewLibraryOwner.ensureModel();
   });
   for (const neuron of neurons) {
@@ -72,7 +73,7 @@ try {
         const seed = previewSeed(layer, channel);
         await window.previewProgress(`Generating ${layer}:${channel}`);
         const url = await generateNeuronPreview(
-          window.__previewLibraryOwner.model,
+          await window.__previewLibraryOwner.ensureModel(),
           layer,
           channel,
           NEURON_PREVIEW_SIZE,
@@ -100,6 +101,12 @@ try {
     );
   }
 } finally {
+  if (browser)
+    for (const context of browser.contexts())
+      for (const page of context.pages())
+        await page
+          .evaluate(() => window.__previewLibraryOwner?.dispose())
+          .catch(() => {});
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));
 }

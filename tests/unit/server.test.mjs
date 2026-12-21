@@ -23,8 +23,7 @@ test("static server serves public assets and rejects private and encoded paths",
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   for (const target of [
     "/LICENSE",
-    "/licenses/digiface-decoder-research.txt",
-    "/models/digiface/NOTICE.txt",
+    "/assets/studies/neural-resynthesis/NOTICE.md",
   ]) {
     const licenseResponse = await fetch(base + target);
     assert.equal(licenseResponse.status, 200, target);
@@ -36,6 +35,9 @@ test("static server serves public assets and rejects private and encoded paths",
     assert.ok((await licenseResponse.text()).length > 0, target);
   }
   for (const target of [
+    "/models/digiface/NOTICE.txt",
+    "/runtime-check.html",
+    "/assets/studies/private.svg",
     "/.git/config",
     "/%2egit/config",
     "/tools/check.mjs",
@@ -47,7 +49,14 @@ test("static server serves public assets and rejects private and encoded paths",
   ]) {
     assert.equal((await fetch(base + target)).status, 404, target);
   }
-  const pyResponse = await fetch(base + "/assets/downloads/train_texture_nca.py");
+  const sceneResponse = await fetch(
+    base + "/assets/studies/neural-resynthesis/geometry.svg",
+  );
+  assert.equal(sceneResponse.status, 200);
+  assert.equal(sceneResponse.headers.get("content-type"), "image/svg+xml");
+  const pyResponse = await fetch(
+    base + "/assets/downloads/train_texture_nca.py",
+  );
   assert.equal(pyResponse.status, 200);
   assert.match(pyResponse.headers.get("content-type") || "", /^text\//);
   assert.match(await pyResponse.text(), /latent-field-texture-nca-v1/);

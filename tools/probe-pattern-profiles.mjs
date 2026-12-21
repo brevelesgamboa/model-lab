@@ -606,7 +606,7 @@ async function main() {
       args: launchArgs,
     });
     const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${server.address().port}/runtime-check.html`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/assets/diagnostics/probe.html`);
 
     const renderer = await page.evaluate(() => {
       const c = document.createElement("canvas");

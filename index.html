@@ -488,153 +488,207 @@
                     ></p>
                   </details>
                 </section>
-                <div id="neural-dream-tools" class="neural-dream-tools" hidden>
-                  <div class="neural-dream-tools__source">
-                    <label
-                      class="mini-button mini-button--active"
-                      for="neural-dream-image"
-                      >CHOOSE IMAGE</label
+                <section
+                  id="resynthesis-tools"
+                  class="resynthesis-tools"
+                  aria-label="Neural Re-Synthesis inputs"
+                  hidden
+                >
+                  <div class="resynthesis-heading">
+                    <span class="resynthesis-badge">SHADER BASELINE</span
+                    ><span>Still-frame lab · 1–8 passes</span>
+                  </div>
+                  <p class="field__help">
+                    Start with a study or a local image. Compare the progressive
+                    changes without a weight download.
+                  </p>
+                  <div
+                    class="resynthesis-studies"
+                    role="group"
+                    aria-label="Built-in study stills"
+                  >
+                    <button
+                      type="button"
+                      class="resynthesis-study"
+                      data-resynthesis-study="geometry"
+                      aria-label="Load Geometry study"
+                    >
+                      <img
+                        src="assets/studies/neural-resynthesis/geometry.svg"
+                        alt="Colored geometric shapes on a grid"
+                        width="128"
+                        height="96"
+                      /><span>Geometry</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="resynthesis-study"
+                      data-resynthesis-study="still-life"
+                      aria-label="Load Still Life study"
+                    >
+                      <img
+                        src="assets/studies/neural-resynthesis/still-life.svg"
+                        alt="Tonal still life with a vase and fruit"
+                        width="128"
+                        height="96"
+                      /><span>Still Life</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="resynthesis-study"
+                      data-resynthesis-study="fine-lines"
+                      aria-label="Load Fine Lines study"
+                    >
+                      <img
+                        src="assets/studies/neural-resynthesis/fine-lines.svg"
+                        alt="Fine lines, a checkerboard, and a smooth tone ramp"
+                        width="128"
+                        height="96"
+                      /><span>Fine Lines</span>
+                    </button>
+                  </div>
+                  <div class="resynthesis-actions">
+                    <label class="mini-button" for="resynthesis-image"
+                      >Choose Image</label
                     >
                     <input
-                      id="neural-dream-image"
+                      id="resynthesis-image"
                       class="visually-hidden"
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
                     />
                     <button
-                      id="load-neural-dream"
-                      class="mini-button"
+                      id="resynthesis-run"
                       type="button"
-                    >
-                      LOAD GPU MODEL
-                    </button>
-                    <span id="neural-dream-status">ADD A LOCAL IMAGE</span>
-                  </div>
-                  <div
-                    class="neural-dream-tools__modes"
-                    role="group"
-                    aria-label="InceptionV3 source and feature ascent"
-                  >
-                    <button
                       class="mini-button mini-button--active"
-                      type="button"
-                      data-dream-mode="original"
-                      aria-pressed="true"
                     >
-                      SOURCE
+                      Run Passes
                     </button>
                     <button
-                      id="neural-dream-run-btn"
-                      class="mini-button"
+                      id="resynthesis-pause"
                       type="button"
-                      data-dream-mode="dream"
-                      aria-pressed="false"
+                      class="mini-button"
                       disabled
                     >
-                      RUN
+                      Pause
                     </button>
                     <button
-                      id="pause-neural-dream"
-                      class="mini-button"
+                      id="resynthesis-reset"
                       type="button"
-                      disabled
-                    >
-                      PAUSE
-                    </button>
-                    <button
-                      id="more-neural-dream"
                       class="mini-button"
-                      type="button"
-                      disabled
                     >
-                      +15 STEPS
-                    </button>
-                    <button
-                      id="reset-neural-dream"
-                      class="mini-button"
-                      type="button"
-                      disabled
-                    >
-                      RESET TO SOURCE
+                      Reset
                     </button>
                   </div>
-                  <div
-                    class="neural-dream-tools__spatial"
-                    id="neural-dream-spatial-tools"
-                    role="toolbar"
-                    aria-label="Spatial focus and interactive mask tools"
-                  >
-                    <span class="spatial-tools-label">SPATIAL MASK:</span>
-                    <button
-                      id="spatial-tool-brush"
-                      class="mini-button spatial-tool-btn"
-                      type="button"
-                      title="Brush Mask: Paint or erase mask directly on canvas (wheel to resize)"
-                      disabled
-                    >
-                      BRUSH
-                    </button>
-                    <button
-                      id="spatial-tool-spotlight"
-                      class="mini-button spatial-tool-btn"
-                      type="button"
-                      title="Spotlight: Click/drag on canvas to position radial focus beam"
-                      disabled
-                    >
-                      SPOTLIGHT
-                    </button>
-                    <button
-                      id="spatial-tool-edges"
-                      class="mini-button spatial-tool-btn"
-                      type="button"
-                      title="Detect Edges: Auto-extract Sobel contour mask from image"
-                      disabled
-                    >
-                      EDGES
-                    </button>
-                    <button
-                      id="spatial-tool-attention"
-                      class="mini-button spatial-tool-btn"
-                      type="button"
-                      title="Select Subject: 1-click InceptionV3 semantic segmentation (can refine with BRUSH)"
-                      disabled
-                    >
-                      SELECT SUBJECT
-                    </button>
-                    <button
-                      id="spatial-tool-preview"
-                      class="mini-button spatial-tool-btn"
-                      type="button"
-                      title="Toggle mask preview overlay on canvas"
-                      disabled
-                    >
-                      PREVIEW
-                    </button>
-                    <button
-                      id="spatial-tool-invert"
-                      class="mini-button spatial-tool-btn"
-                      type="button"
-                      title="Invert current mask"
-                      disabled
-                    >
-                      INVERT
-                    </button>
-                    <button
-                      id="spatial-tool-clear"
-                      class="mini-button spatial-tool-btn"
-                      type="button"
-                      title="Clear custom mask (revert to full frame)"
-                      disabled
-                    >
-                      CLEAR
-                    </button>
-                  </div>
-                  <div
-                    class="spatial-tool-options"
-                    id="spatial-tool-options"
+                  <p id="resynthesis-status" role="status" aria-live="polite">
+                    Shader Baseline ready.
+                  </p>
+                  <p
+                    id="resynthesis-explanation"
+                    class="field__help"
                     hidden
-                  ></div>
-                </div>
+                  ></p>
+                  <details class="resynthesis-commons">
+                    <summary>Wikimedia Commons studies</summary>
+                    <div
+                      class="resynthesis-actions"
+                      role="group"
+                      aria-label="Commons preset queries"
+                    >
+                      <button
+                        type="button"
+                        class="mini-button"
+                        data-resynthesis-query="still life public domain"
+                      >
+                        Still Life
+                      </button>
+                      <button
+                        type="button"
+                        class="mini-button"
+                        data-resynthesis-query="architecture public domain"
+                      >
+                        Architecture
+                      </button>
+                      <button
+                        type="button"
+                        class="mini-button"
+                        data-resynthesis-query="landscape public domain"
+                      >
+                        Landscape
+                      </button>
+                    </div>
+                    <p
+                      id="resynthesis-commons-status"
+                      class="field__help"
+                      role="status"
+                    >
+                      Choose a preset to search Commons. Review each image’s
+                      source and license.
+                    </p>
+                    <div
+                      id="resynthesis-commons-results"
+                      class="resynthesis-commons-results"
+                    ></div>
+                    <p id="resynthesis-attribution" class="field__help"></p>
+                  </details>
+                  <details id="resynthesis-weights" class="resynthesis-weights">
+                    <summary>
+                      Weights
+                      <span id="resynthesis-weight-badge">· Not loaded</span>
+                    </summary>
+                    <p class="field__help">
+                      Shader Baseline needs no weights. Local neural packs can
+                      be validated and cached; neural execution and public
+                      downloads arrive in Milestone B.
+                    </p>
+                    <div class="resynthesis-actions">
+                      <button
+                        id="resynthesis-folder"
+                        type="button"
+                        class="mini-button"
+                      >
+                        Load Local Folder
+                      </button>
+                      <input
+                        id="resynthesis-folder-files"
+                        class="visually-hidden"
+                        type="file"
+                        webkitdirectory
+                        multiple
+                        aria-label="Choose local weight folder"
+                      />
+                      <button
+                        id="resynthesis-weight-cancel"
+                        type="button"
+                        class="mini-button"
+                        disabled
+                      >
+                        Cancel Load
+                      </button>
+                      <button
+                        id="resynthesis-weight-clear"
+                        type="button"
+                        class="mini-button"
+                      >
+                        Clear Lab Weights
+                      </button>
+                    </div>
+                    <progress
+                      id="resynthesis-weight-progress"
+                      max="1"
+                      value="0"
+                      aria-label="Weight loading progress"
+                      hidden
+                    ></progress>
+                    <p
+                      id="resynthesis-weight-status"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      No neural weights are bundled or downloaded automatically.
+                    </p>
+                  </details>
+                </section>
                 <details id="advanced-controls" class="advanced-controls" open>
                   <summary>MODEL CONTROLS</summary>
                   <div id="parameter-controls" class="parameter-controls"></div>
@@ -661,14 +715,6 @@
                       aria-label="Model output"
                     ></canvas>
                     <canvas
-                      id="mask-overlay-canvas"
-                      class="mask-overlay-canvas"
-                      width="512"
-                      height="512"
-                      hidden
-                      aria-hidden="true"
-                    ></canvas>
-                    <canvas
                       id="audio-visualizer-canvas"
                       class="audio-visualizer-canvas"
                       width="512"
@@ -679,6 +725,13 @@
                   </div>
                 </div>
 
+                  <div
+                    id="resynthesis-filmstrip"
+                    class="resynthesis-filmstrip"
+                    role="group"
+                    aria-label="Pass history"
+                    hidden
+                  ></div>
                 <div
                   id="canvas-status-bar"
                   class="canvas-status-bar"
@@ -1798,45 +1851,26 @@ python train_texture_nca.py --target texture.png --out custom.json</code></pre>
                       >Read the paper ↗</a
                     >
                   </div>
+                  <div id="neuron-preview-library"></div>
                 </article>
                 <article class="about-card">
-                  <h2>Inception Dream</h2>
+                  <h2>Neural Re-Synthesis</h2>
                   <p>
-                    Load an image and bring out patterns recognized by
-                    InceptionV3. Adjust the layer, detail, and focus before
-                    running a synthesis.
+                    Rework a still image over one to eight passes. Shader
+                    Baseline runs immediately; inspect edges, compare a wipe,
+                    and trace detail drift through the pass history.
                   </p>
                   <div class="about-actions">
                     <a
                       href="#lab"
-                      data-open-model="inception-dream"
+                      data-open-model="neural-resynthesis"
                       class="action-button"
                       >Open in Lab</a
                     ><a
-                      href="https://distill.pub/2017/feature-visualization/"
+                      href="assets/studies/neural-resynthesis/NOTICE.md"
                       target="_blank"
                       rel="noopener noreferrer"
-                      >How it works ↗</a
-                    >
-                  </div>
-                </article>
-                <article class="about-card">
-                  <h2>DigiFace Generator</h2>
-                  <p>
-                    A decoder trained on synthetic faces generates new images.
-                    Explore the controls to see how features change together.
-                  </p>
-                  <div class="about-actions">
-                    <a
-                      href="#lab"
-                      data-open-model="digiface-vae"
-                      class="action-button"
-                      >Open in Lab</a
-                    ><a
-                      href="models/digiface/README.txt"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      >Model details ↗</a
+                      >Study scene credits ↗</a
                     >
                   </div>
                 </article>

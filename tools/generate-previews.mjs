@@ -108,7 +108,7 @@ async function main() {
     });
     const page = await browser.newPage();
     await page.goto(
-      `http://127.0.0.1:${server.address().port}/runtime-check.html`,
+      `http://127.0.0.1:${server.address().port}/assets/diagnostics/probe.html`,
     );
     for (const { pattern, checkpoint, output } of jobs) {
       const dataUrl = await page.evaluate(async (raw) => {

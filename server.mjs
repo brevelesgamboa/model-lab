@@ -34,7 +34,7 @@ function isPublic(relative) {
   return (
     [
       "index.html",
-      "runtime-check.html",
+      "assets/diagnostics/probe.html",
       "build-info.json",
       "THIRD_PARTY_NOTICES.md",
       "LICENSE",
@@ -43,10 +43,10 @@ function isPublic(relative) {
     ].includes(relative) ||
     [
       "assets/css/",
+      "assets/studies/neural-resynthesis/",
       "assets/downloads/",
       "assets/js/",
       "assets/vendor/",
-      "models/digiface/",
       "models/inception/",
       "models/neural-growth/",
       "licenses/",

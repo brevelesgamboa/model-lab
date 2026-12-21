@@ -23,13 +23,9 @@ test("retained routes, model controls, and runtime loading are coherent", async 
   expect(runtimes).toEqual([]);
   const names = await page.locator("#model-select option").allTextContents();
   expect(names.join(" ")).not.toMatch(/dog|neural dream|about/i);
-  await page.locator("#model-select").selectOption("inception-dream");
-  await expect(
-    page.getByText("INFERENCE PIPELINE", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.locator("#parameter-controls select").first(),
-  ).toContainText("Reduced Compute");
+  await page.locator("#model-select").selectOption("neural-resynthesis");
+  await expect(page.locator("#resynthesis-tools")).toBeVisible();
+  await expect(page.locator('[data-parameter="passes"]')).toBeVisible();
   await expect(page.locator("#save-gif")).toBeDisabled();
   await expect(page.locator(".modulation-toggle:visible")).toHaveCount(0);
   for (const view of ["saved", "experiments", "about", "lab"]) {
@@ -126,7 +122,7 @@ test("legacy links open working views and their controller targets", async ({
     await expect(page.locator("#" + id)).toBeVisible();
   }
   await page.locator('[data-view="about"]').click();
-  await expect(page.locator(".about-card")).toHaveCount(8);
+  await expect(page.locator(".about-card")).toHaveCount(7);
 });
 
 test("retired model storage keys and saved runs degrade safely without errors", async ({
