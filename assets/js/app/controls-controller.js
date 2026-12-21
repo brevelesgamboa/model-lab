@@ -773,6 +773,29 @@ export function createControlsController({
     });
   }
 
+  function syncControl(key) {
+    const control = controlElements.get(key);
+    if (!control) return;
+    const value = getParameters()[key];
+    if (control.slider) {
+      control.slider.value = String(value);
+      control.fine.value = String(value);
+      updateRangeProgress(control.slider);
+    } else if (control.toggle) {
+      control.toggle.checked = value === true;
+    } else if (control.select) {
+      control.select.value = String(value);
+      control.syncSegments?.(value);
+    } else if (control.pickerInput) {
+      control.pickerInput.value = String(value);
+      control.hexInput.value = String(value).toUpperCase();
+      control.updateActivePreset(value);
+    } else if (control.input) {
+      control.input.value = String(value);
+    }
+    control.guidance?.update(value);
+  }
+
   function syncValues() {
     const parameters = getParameters();
     for (const [key, control] of controlElements) {
@@ -798,8 +821,18 @@ export function createControlsController({
     }
   }
 
+  function syncGuidance(keys = controlElements.keys()) {
+    const parameters = getParameters();
+    for (const key of keys) {
+      const control = controlElements.get(key);
+      control?.guidance?.update(parameters[key]);
+    }
+  }
+
   return {
     render,
+    syncControl,
+    syncGuidance,
     syncValues,
     setPreset: (name) => {
       if (presetSelect) presetSelect.value = name;

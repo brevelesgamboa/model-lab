@@ -45,6 +45,9 @@ export function rewindHistoryDepth(size, maxLayers) {
 
 export { SPIRAL_MAX_PITCH_DEGREES, SPIRAL_MAX_PITCH_RADIANS };
 
+const TAU = Math.PI * 2;
+const wrapAngle = (angle) => ((angle % TAU) + TAU) % TAU;
+
 const TRANSFORM_CODES = Object.freeze({
   cartesian: 0,
   vortex: 1,
@@ -210,6 +213,9 @@ uniform sampler2D u_orientation;
 uniform ivec2 u_offset;
 uniform float u_angle;
 uniform float u_perceptionPhase;
+uniform float u_angleWaveAmp;
+uniform float u_angleWaveFreq;
+uniform float u_waveTime;
 uniform int u_topology;
 uniform int u_transform;
 uniform float u_twist;
@@ -239,6 +245,13 @@ void main() {
     return;
   }
   float effectiveAngle = u_angle + u_perceptionPhase;
+  if (u_angleWaveAmp > 0.0001) {
+    vec2 uv = (vec2(xy) + 0.5) / float(u_size);
+    float freq = max(1.0, round(u_angleWaveFreq));
+    float wave = sin(uv.x * GEOMETRY_TAU * freq + u_waveTime)
+               * cos(uv.y * GEOMETRY_TAU * freq - u_waveTime);
+    effectiveAngle += wave * u_angleWaveAmp;
+  }
   vec2 pos = ((vec2(xy) + 0.5) / (float(u_size) * 0.5) - 1.0) - vec2(u_geometryCenterX, u_geometryCenterY);
   float theta = geometryAngle(pos, effectiveAngle);
   vec4 orient = texelFetch(u_orientation, xy, 0);
@@ -342,22 +355,67 @@ uniform sampler2D u_delta;
 uniform sampler2D u_inverse;
 uniform sampler2D u_barrier;
 uniform ivec2 u_offset;
+// u_resonanceFeedback holds consolidated stateInertia damping on hidden channels.
 uniform float u_resonanceFeedback;
-uniform float u_latentDecay;
+uniform float u_phaseSwirl;
 uniform float u_noiseStrength;
-uniform float u_latentMomentum;
+uniform float u_noiseTime;
+uniform int u_resonanceActive;
 uniform int u_stepSeed;
 
-vec4 hashNoise(ivec2 p, int group, int seed) {
-  uint h = uint(p.x * 374761393 + p.y * 668265263 + group * 381201580 + seed);
+float hashCell(ivec2 cell, int period, int ch, int seed) {
+  int wx = ((cell.x % period) + period) % period;
+  int wy = ((cell.y % period) + period) % period;
+  uint h = uint(wx * 374761393 + wy * 668265263 + ch * 1442695041 + seed);
   h = (h ^ (h >> 13u)) * 1274126177u;
-  uint h2 = h * 1597334673u + 3812015801u;
-  return vec4(
-    float(h & 0xffu) / 127.5 - 1.0,
-    float((h >> 8u) & 0xffu) / 127.5 - 1.0,
-    float((h >> 16u) & 0xffu) / 127.5 - 1.0,
-    float((h2 >> 8u) & 0xffu) / 127.5 - 1.0
+  h ^= h >> 16u;
+  return float(h & 0xffffu) / 65536.0;
+}
+
+float periodicOctave(vec2 uv, int period, vec2 offset, int ch, int seed) {
+  vec2 g = uv * float(period) + offset;
+  ivec2 i0 = ivec2(floor(g));
+  vec2 f = fract(g);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hashCell(i0, period, ch, seed);
+  float b = hashCell(i0 + ivec2(1, 0), period, ch, seed);
+  float c = hashCell(i0 + ivec2(0, 1), period, ch, seed);
+  float d = hashCell(i0 + ivec2(1, 1), period, ch, seed);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+vec4 coherentNoise(ivec2 xy, int group, float noiseTime) {
+  vec2 uv = (vec2(xy) + 0.5) / float(u_size);
+  vec2 off1 = vec2(noiseTime, -noiseTime * 0.7);
+  vec2 off2 = vec2(-noiseTime * 1.3, noiseTime * 0.9);
+  int base = group * 4;
+  vec4 n1 = vec4(
+    periodicOctave(uv, 4, off1, base + 0, 17),
+    periodicOctave(uv, 4, off1, base + 1, 31),
+    periodicOctave(uv, 4, off1, base + 2, 47),
+    periodicOctave(uv, 4, off1, base + 3, 61)
   );
+  vec4 n2 = vec4(
+    periodicOctave(uv, 8, off2, base + 0, 79),
+    periodicOctave(uv, 8, off2, base + 1, 97),
+    periodicOctave(uv, 8, off2, base + 2, 113),
+    periodicOctave(uv, 8, off2, base + 3, 131)
+  );
+  return (n1 * 0.65 + n2 * 0.35) * 2.0 - 1.0;
+}
+
+vec4 ditherThreshold(ivec2 xy, int group, int seed) {
+  uint base = uint(xy.x * 374761393 + xy.y * 668265263 + group * 381201580 + seed);
+  uint h0 = (base ^ (base >> 13u)) * 1274126177u; h0 ^= h0 >> 16u;
+  uint h1 = (h0 ^ (h0 >> 13u)) * 2246822519u; h1 ^= h1 >> 16u;
+  uint h2 = (h1 ^ (h1 >> 13u)) * 3266489917u; h2 ^= h2 >> 16u;
+  uint h3 = (h2 ^ (h2 >> 13u)) * 668265263u;  h3 ^= h3 >> 16u;
+  return vec4(
+    float(h0 & 0xffffu),
+    float(h1 & 0xffffu),
+    float(h2 & 0xffffu),
+    float(h3 & 0xffffu)
+  ) / 65536.0;
 }
 
 void main() {
@@ -380,18 +438,28 @@ void main() {
   );
   vec4 delta = decodeState(texelFetch(u_delta, ivec2(compressed.x + group * u_size, compressed.y), 0));
   if (group > 0 && u_noiseStrength > 0.0001) {
-    delta += hashNoise(xy, group, u_stepSeed) * u_noiseStrength;
+    delta += coherentNoise(xy, group, u_noiseTime) * u_noiseStrength;
   }
   vec4 prevDecoded = decodeState(previous);
   vec4 targetState = prevDecoded + delta;
-  if (group > 0 && u_latentMomentum > 0.0001) {
-    targetState = mix(targetState, prevDecoded + delta * (1.0 - u_latentMomentum * 0.75), u_latentMomentum);
-  }
   if (group > 0 && u_resonanceFeedback > 0.0001) {
-    targetState = mix(targetState, prevDecoded * u_latentDecay, u_resonanceFeedback);
+    targetState = mix(targetState, prevDecoded, u_resonanceFeedback);
+  }
+  if (group > 0 && abs(u_phaseSwirl) > 0.0001) {
+    float c = cos(u_phaseSwirl);
+    float s = sin(u_phaseSwirl);
+    mat2 rot = mat2(c, -s, s, c);
+    targetState = vec4(rot * targetState.xy, rot * targetState.zw);
   }
   ${PHOTO_ANCHOR_GLSL}
-  out_color = encodeState(clamp(targetState, -2.0, 2.0));
+  vec4 encoded = encodeState(clamp(targetState, -2.0, 2.0));
+  if (group > 0 && u_resonanceActive == 1) {
+    vec4 threshold = ditherThreshold(xy, group, u_stepSeed);
+    vec4 rounded = clamp(floor(clamp(encoded, 0.0, 1.0) * 255.0 + threshold), 0.0, 255.0) / 255.0;
+    bvec4 changed = greaterThan(abs(encoded - previous), vec4(1e-6));
+    encoded = mix(previous, rounded, changed);
+  }
+  out_color = encoded;
 }`;
 
 // Experimental passive transport. Every packed RGBA group uses the same
@@ -854,8 +922,9 @@ void main() {
   if (u_rippleCount > 2) disp += computeRippleDisplacement(pos, u_ripple2, u_rippleAmps.z);
   if (u_rippleCount > 3) disp += computeRippleDisplacement(pos, u_ripple3, u_rippleAmps.w);
   float dispLen = length(disp);
-  if (dispLen > 1.8) {
-    disp = (disp / dispLen) * 1.8;
+  float maxDisp = max(1.8, float(u_size) * 0.016) / sqrt(max(1.0, u_zoom));
+  if (dispLen > maxDisp) {
+    disp = (disp / dispLen) * maxDisp;
   }
   vec3 rawRgb = sampleRawColor(pos - disp);
 
@@ -919,13 +988,17 @@ uniform ivec2 u_viewport;
 uniform ivec2 u_historyViewport;
 uniform float u_historyAspect;
 uniform float u_decay;
-uniform float u_drift;
+uniform float u_driftStep;
+uniform float u_echoChroma;
 uniform int u_mode;
 uniform int u_style;
 uniform int u_transform;
 uniform float u_twist;
 uniform float u_angle;
 uniform float u_perceptionPhase;
+uniform float u_angleWaveAmp;
+uniform float u_angleWaveFreq;
+uniform float u_waveTime;
 uniform float u_geometryStrength;
 uniform float u_geometryCenterX;
 uniform float u_geometryCenterY;
@@ -965,23 +1038,30 @@ void main() {
   vec2 pos = world * 2.0 - 1.0 - vec2(u_geometryCenterX, u_geometryCenterY);
   vec2 driftDir = angleDirection(u_angle);
   if (u_mode == 0) {
-    driftDir = angleDirection(geometryAngle(pos, u_angle + u_perceptionPhase));
+    float echoAngle = u_angle + u_perceptionPhase;
+    if (u_angleWaveAmp > 0.0001) {
+      float freq = max(1.0, round(u_angleWaveFreq));
+      float wave = sin(world.x * GEOMETRY_TAU * freq + u_waveTime)
+                 * cos(world.y * GEOMETRY_TAU * freq - u_waveTime);
+      echoAngle += wave * u_angleWaveAmp;
+    }
+    driftDir = angleDirection(geometryAngle(pos, echoAngle));
   } else if (u_mode == 1) {
     float r = length(pos);
     // A zero radial drift at the focal point is intentional, without normalizing a zero vector.
     driftDir = r > 0.001 ? pos / r : vec2(0.0);
   }
 
-  float stepLen = u_drift * 0.006 * zoom;
+  float stepLen = u_driftStep;
   vec2 histSize = u_historyViewport.x > 0 && u_historyViewport.y > 0 ? vec2(u_historyViewport) : vpSize;
   float histRatio = u_historyAspect > 0.0 ? u_historyAspect : (histSize.x / max(1.0, histSize.y));
   vec2 histAspectVec = histRatio >= 1.0 ? vec2(histRatio, 1.0) : vec2(1.0, 1.0 / histRatio);
   vec2 period = zoom / histAspectVec;
   vec2 uvStep = (driftDir * stepLen) / histAspectVec;
   vec2 baseHistUv = 0.5 + centered / histAspectVec;
-  vec2 uv_r = wrapEchoUv(baseHistUv - uvStep * 1.05, period, histSize);
+  vec2 uv_r = wrapEchoUv(baseHistUv - uvStep * (1.0 + u_echoChroma), period, histSize);
   vec2 uv_g = wrapEchoUv(baseHistUv - uvStep, period, histSize);
-  vec2 uv_b = wrapEchoUv(baseHistUv - uvStep * 0.95, period, histSize);
+  vec2 uv_b = wrapEchoUv(baseHistUv - uvStep * (1.0 - u_echoChroma), period, histSize);
 
   vec4 curr = texture(u_current, v_uv);
   vec3 prevRgb = vec3(
@@ -994,7 +1074,7 @@ void main() {
   if (u_style == 0) {
     blendedRgb = max(curr.rgb, prevRgb * u_decay);
   } else {
-    blendedRgb = mix(prevRgb * u_decay, curr.rgb, max(0.05, 1.0 - u_decay));
+    blendedRgb = mix(curr.rgb, prevRgb, u_decay);
   }
 
   out_color = vec4(clamp(blendedRgb, 0.0, 1.0), 1.0);
@@ -1120,6 +1200,12 @@ export class TextureNcaRuntime {
       this.echoTargets = null;
       this.currentFrameTarget = null;
       this.echoIndex = 0;
+      this._echoActive = false;
+      this._lastEchoChannelView = null;
+      this.perceptionPhaseAccumulator = 0.0;
+      this.lastPerceptionPhase = 0.0;
+      this.waveTime = 0.0;
+      this.noiseTime = 0.0;
       this.state = this.allocate(size * 3, size, true);
       this.nextState = this.allocate(size * 3, size, true);
       this.perception = this.allocate(size * 6, size, true);
@@ -1329,6 +1415,7 @@ export class TextureNcaRuntime {
           "u_channelView",
           "u_displayFilter",
           "u_stepSeed",
+          "u_resonanceActive",
           "u_flowField",
           "u_velocitySize",
           "u_brushPattern",
@@ -1450,6 +1537,11 @@ export class TextureNcaRuntime {
     }
     this.clearMotionField();
     this.steps = 0;
+    this.perceptionPhaseAccumulator = 0.0;
+    this.lastPerceptionPhase = 0.0;
+    this.waveTime = 0.0;
+    this.noiseTime = 0.0;
+    this._echoActive = false;
     if (this._guideSource) {
       this.seedFromPhoto(this._guideSource, { mode: this.photoAnchorMode, resetHistory: false });
       this.applyPhotoContours(this.photoContourStrength);
@@ -1610,7 +1702,11 @@ export class TextureNcaRuntime {
     }
     if (!Number.isInteger(count) || count < 0 || count > 128)
       throw new RangeError("Step count must be between zero and 128.");
-    if (count === 0) this.lastPerceptionPhase = this.resonance?.toUniforms(this.steps)?.perceptionPhase ?? 0;
+    if (count === 0) {
+      this.lastPerceptionPhase = this.resonance?.enabled
+        ? wrapAngle(this.resonance.perceptionPhase + (this.perceptionPhaseAccumulator || 0))
+        : 0;
+    }
     const transformCode = TRANSFORM_CODES[this.coordinateTransform] ?? 0;
     for (let index = 0; index < count; index += 1) {
       this.lastOffset = [
@@ -1618,7 +1714,22 @@ export class TextureNcaRuntime {
         Math.floor(this.layout.random() * this.size),
       ];
       const resUniforms = this.resonance?.toUniforms(this.steps);
-      this.lastPerceptionPhase = resUniforms?.perceptionPhase ?? 0;
+      if (this.resonance?.enabled) {
+        this.perceptionPhaseAccumulator = wrapAngle(
+          (this.perceptionPhaseAccumulator || 0) + this.resonance.perceptionDrift,
+        );
+        this.lastPerceptionPhase = wrapAngle(
+          this.resonance.perceptionPhase + this.perceptionPhaseAccumulator,
+        );
+        if (this.resonance.angleWave > 0.0001) {
+          this.waveTime = wrapAngle((this.waveTime || 0) + 0.04);
+        }
+        if (this.resonance.coherentNoise > 0.0001) {
+          this.noiseTime = ((this.noiseTime || 0) + 0.025) % 80.0;
+        }
+      } else {
+        this.lastPerceptionPhase = 0;
+      }
       this.run(
         "perception",
         this.perception,
@@ -1630,7 +1741,10 @@ export class TextureNcaRuntime {
         {
           u_offset: this.lastOffset,
           u_angle: this.rotation,
-          u_perceptionPhase: resUniforms?.perceptionPhase ?? 0.0,
+          u_perceptionPhase: this.lastPerceptionPhase,
+          u_angleWaveAmp: resUniforms?.angleWave ?? 0.0,
+          u_angleWaveFreq: resUniforms?.angleWaveFreq ?? 2.0,
+          u_waveTime: this.waveTime || 0.0,
           u_topology: this.topology === "hexagonal" ? 1 : 0,
           u_transform: transformCode,
           u_twist: this.twist,
@@ -1647,8 +1761,8 @@ export class TextureNcaRuntime {
         { u_input: this.perception, u_weights: this.weights[0] },
         {
           u_scale: this.model.layers[0].scale,
-          u_activationWarp: resUniforms?.activationWarp ?? 0.0,
-          u_warpFrequency: resUniforms?.warpFrequency ?? 3.14159,
+          u_activationWarp: resUniforms?.harmonicWarp ?? 0.0,
+          u_warpFrequency: resUniforms?.warpFrequency ?? 1.5,
         },
       );
       this.run(
@@ -1657,8 +1771,8 @@ export class TextureNcaRuntime {
         { u_input: this.hidden, u_weights: this.weights[1] },
         {
           u_scale: this.model.layers[1].scale,
-          u_activationWarp: resUniforms?.activationWarp ?? 0.0,
-          u_warpFrequency: resUniforms?.warpFrequency ?? 3.14159,
+          u_activationWarp: 0.0,
+          u_warpFrequency: 1.5,
         },
       );
       this.run(
@@ -1673,10 +1787,11 @@ export class TextureNcaRuntime {
         },
         {
           u_offset: this.lastOffset,
-          u_resonanceFeedback: resUniforms?.latentFeedback ?? 0.0,
-          u_latentDecay: resUniforms?.latentDecay ?? 1.0,
-          u_noiseStrength: resUniforms?.noiseStrength ?? 0.0,
-          u_latentMomentum: this.latentMomentum,
+          u_resonanceFeedback: resUniforms?.stateInertia ?? 0.0,
+          u_phaseSwirl: resUniforms?.phaseSwirl ?? 0.0,
+          u_noiseStrength: resUniforms?.coherentNoise ?? 0.0,
+          u_noiseTime: this.noiseTime || 0.0,
+          u_resonanceActive: resUniforms?.resonanceActive ?? 0,
           u_stepSeed: resUniforms?.stepSeed ?? 0,
           u_hasGuide: this.guideTexture ? 1 : 0,
           u_photoAnchor: photoAnchorBlend(this.photoAnchor),
@@ -1960,6 +2075,8 @@ export class TextureNcaRuntime {
       channelView = "phenotype",
       echoDecay = 0.0,
       echoDrift = 0.25,
+      echoChroma = 0.05,
+      echoDeltaSeconds,
       echoMode = "field_advection",
       echoStyle = "phosphor",
       preserveEchoHistory = false,
@@ -1967,6 +2084,15 @@ export class TextureNcaRuntime {
 
     const decay = Math.max(0.0, Math.min(0.98, Number(echoDecay) || 0.0));
     const drift = Math.max(-1.0, Math.min(1.0, Number(echoDrift) || 0.0));
+    const chroma = Number.isFinite(Number(echoChroma))
+      ? Math.max(0.0, Math.min(0.6, Number(echoChroma)))
+      : 0.05;
+    const hasExplicitDt =
+      echoDeltaSeconds !== undefined && Number.isFinite(Number(echoDeltaSeconds));
+    const dtSeconds = hasExplicitDt
+      ? Math.max(0.0, Math.min(0.1, Number(echoDeltaSeconds)))
+      : 1 / 60;
+    const dtFrames = dtSeconds * 60;
     const echoModes = { field_advection: 0, radial_bloom: 1, linear_drift: 2 };
     const echoModeCode = echoModes[echoMode] ?? 0;
     const echoStyles = { phosphor: 0, mist: 1 };
@@ -2094,6 +2220,26 @@ export class TextureNcaRuntime {
         visualizeUniforms,
       );
 
+      if (
+        !preserveEchoHistory &&
+        this._lastEchoChannelView !== null &&
+        this._lastEchoChannelView !== undefined &&
+        this._lastEchoChannelView !== channelViewCode
+      ) {
+        this.clearEchoHistory();
+      }
+      if (!preserveEchoHistory) {
+        this._lastEchoChannelView = channelViewCode;
+        this._echoActive = true;
+      }
+      const zeroDtRepaint = hasExplicitDt && dtSeconds === 0;
+      const effDecay = zeroDtRepaint
+        ? decay
+        : decay <= 0.0001
+          ? 0.0
+          : Math.pow(Math.min(decay, 0.9999), dtFrames);
+      const driftStep = zeroDtRepaint ? 0.0 : drift * 0.006 * z * dtFrames;
+
       const readTarget = this.echoTargets[this.echoIndex];
       const writeTarget = this.echoTargets[1 - this.echoIndex];
       this.run(
@@ -2104,8 +2250,9 @@ export class TextureNcaRuntime {
           u_viewport: [targetWidth, targetHeight],
           u_historyViewport: [readTarget.width, readTarget.height],
           u_historyAspect: readTarget.width / Math.max(1, readTarget.height),
-          u_decay: decay,
-          u_drift: drift,
+          u_decay: effDecay,
+          u_driftStep: driftStep,
+          u_echoChroma: chroma,
           u_mode: echoModeCode,
           u_style: echoStyleCode,
           u_transform: TRANSFORM_CODES[this.coordinateTransform] ?? 0,
@@ -2114,6 +2261,9 @@ export class TextureNcaRuntime {
           u_twist: clampGeometryTwist(this.coordinateTransform, this.twist),
           u_angle: this.rotation,
           u_perceptionPhase: this.lastPerceptionPhase ?? 0,
+          u_angleWaveAmp: this.resonance?.enabled ? this.resonance.angleWave : 0.0,
+          u_angleWaveFreq: this.resonance?.angleWaveFreq ?? 2.0,
+          u_waveTime: this.waveTime || 0.0,
           u_geometryStrength: clampGeometryStrength(this.geometryStrength),
           u_geometryCenterX: this.geometryCenterX,
           u_geometryCenterY: this.geometryCenterY,
@@ -2121,7 +2271,7 @@ export class TextureNcaRuntime {
           u_foldCount: this.foldCount,
         },
       );
-      if (!preserveEchoHistory) {
+      if (!preserveEchoHistory && !zeroDtRepaint) {
         const gl = this.gl;
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, writeTarget.framebuffer);
@@ -2141,6 +2291,11 @@ export class TextureNcaRuntime {
         this.echoIndex = 1 - this.echoIndex;
       }
     } else {
+      if (!preserveEchoHistory) {
+        if (this._echoActive) this.clearEchoHistory();
+        this._echoActive = false;
+        this._lastEchoChannelView = channelViewCode;
+      }
       this.run(
         "visualize",
         null,

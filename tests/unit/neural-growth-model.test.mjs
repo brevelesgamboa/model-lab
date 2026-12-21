@@ -17,6 +17,17 @@ import {
   ResonanceConfig,
   RESONANCE_PRESETS,
 } from "../../assets/js/models/neural-growth/resonance-config.js";
+import {
+  PATTERN_PROFILES,
+  UNCLASSIFIED_PROFILE,
+  getPatternProfile,
+} from "../../assets/js/models/neural-growth/pattern-profiles.js";
+import { evaluatePatternHints } from "../../assets/js/models/neural-growth/pattern-hints.js";
+import {
+  computeStateMetrics,
+  classifyPatternTraits,
+  mergePatternProfiles,
+} from "../../tools/probe-pattern-profiles.mjs";
 
 const checkpoint = JSON.parse(
   await readFile(
@@ -168,7 +179,14 @@ test("snapshots inherit the active viewport and preserve echo history", async (c
 
 test("resonance slider bounds match stored limits and the default pattern resets its seed", () => {
   const model = new NeuralGrowthModel();
-  for (const key of ["resonanceDrift", "resonanceFeedback", "resonanceNoise"]) {
+  for (const key of [
+    "stateInertia",
+    "phaseSwirl",
+    "angleWave",
+    "perceptionDrift",
+    "harmonicWarp",
+    "coherentNoise",
+  ]) {
     const definition = model.controls.find((control) => control.key === key);
     assert.equal(definition.min, model.normalizeStoredParameter(key, -100));
     assert.equal(definition.max, model.normalizeStoredParameter(key, 100));
@@ -890,29 +908,45 @@ test("manual infuse and prune brushes dispatch without kick infusion dependency"
 test("resonance controls support modulation matrix routing and parameter bounds", () => {
   const model = new NeuralGrowthModel();
 
-  for (const key of ["resonanceDrift", "resonanceFeedback", "resonanceNoise", "resonanceWarp"]) {
+  for (const key of [
+    "stateInertia",
+    "phaseSwirl",
+    "angleWave",
+    "perceptionDrift",
+    "harmonicWarp",
+    "coherentNoise",
+  ]) {
     const ctrl = model.controls.find((c) => c.key === key);
     assert.ok(ctrl, `Control ${key} must exist`);
     assert.equal(ctrl.type, "range");
     assert.notEqual(ctrl.modulation, false, `${key} must support modulation`);
   }
+  assert.equal(model.controls.find((c) => c.key === "latentMomentum"), undefined);
 
   // Bounds checks
-  const driftCtrl = model.controls.find((c) => c.key === "resonanceDrift");
+  const inertiaCtrl = model.controls.find((c) => c.key === "stateInertia");
+  assert.equal(inertiaCtrl.min, 0.0);
+  assert.equal(inertiaCtrl.max, 0.95);
+
+  const swirlCtrl = model.controls.find((c) => c.key === "phaseSwirl");
+  assert.equal(swirlCtrl.min, -0.12);
+  assert.equal(swirlCtrl.max, 0.12);
+
+  const waveCtrl = model.controls.find((c) => c.key === "angleWave");
+  assert.equal(waveCtrl.min, 0.0);
+  assert.equal(waveCtrl.max, 1.2);
+
+  const driftCtrl = model.controls.find((c) => c.key === "perceptionDrift");
   assert.equal(driftCtrl.min, -0.2);
   assert.equal(driftCtrl.max, 0.2);
 
-  const feedbackCtrl = model.controls.find((c) => c.key === "resonanceFeedback");
-  assert.equal(feedbackCtrl.min, 0.0);
-  assert.equal(feedbackCtrl.max, 0.95);
-
-  const noiseCtrl = model.controls.find((c) => c.key === "resonanceNoise");
-  assert.equal(noiseCtrl.min, 0.0);
-  assert.equal(noiseCtrl.max, 0.5);
-
-  const warpCtrl = model.controls.find((c) => c.key === "resonanceWarp");
+  const warpCtrl = model.controls.find((c) => c.key === "harmonicWarp");
   assert.equal(warpCtrl.min, 0.0);
   assert.equal(warpCtrl.max, 1.0);
+
+  const noiseCtrl = model.controls.find((c) => c.key === "coherentNoise");
+  assert.equal(noiseCtrl.min, 0.0);
+  assert.equal(noiseCtrl.max, 0.35);
 });
 
 test("brushRadius bounds and normalizes dynamically across simulation grid sizes", () => {
@@ -956,115 +990,165 @@ test("brushRadius bounds and normalizes dynamically across simulation grid sizes
 test("ResonanceConfig validates bounds and generates step uniforms", () => {
   const defaultConfig = new ResonanceConfig();
   assert.equal(defaultConfig.enabled, false);
+  assert.equal(defaultConfig.stateInertia, 0.0);
+  assert.equal(defaultConfig.phaseSwirl, 0.0);
+  assert.equal(defaultConfig.angleWave, 0.0);
+  assert.equal(defaultConfig.angleWaveFreq, 2);
   assert.equal(defaultConfig.perceptionDrift, 0.0);
-  assert.equal(defaultConfig.latentFeedback, 0.0);
-  assert.equal(defaultConfig.latentDecay, 1.0);
-  assert.equal(defaultConfig.noiseStrength, 0.0);
-  assert.equal(defaultConfig.activationWarp, 0.0);
+  assert.equal(defaultConfig.harmonicWarp, 0.0);
+  assert.equal(defaultConfig.coherentNoise, 0.0);
 
   // Disabled config returns zeroed/neutral uniforms
   const disabledUniforms = defaultConfig.toUniforms(150);
+  assert.equal(disabledUniforms.resonanceActive, 0);
+  assert.equal(disabledUniforms.stateInertia, 0.0);
+  assert.equal(disabledUniforms.phaseSwirl, 0.0);
+  assert.equal(disabledUniforms.angleWave, 0.0);
   assert.equal(disabledUniforms.perceptionPhase, 0.0);
-  assert.equal(disabledUniforms.latentFeedback, 0.0);
-  assert.equal(disabledUniforms.latentDecay, 1.0);
-  assert.equal(disabledUniforms.noiseStrength, 0.0);
-  assert.equal(disabledUniforms.activationWarp, 0.0);
+  assert.equal(disabledUniforms.harmonicWarp, 0.0);
+  assert.equal(disabledUniforms.warpFrequency, 1.5);
+  assert.equal(disabledUniforms.coherentNoise, 0.0);
   assert.equal(disabledUniforms.stepSeed, 0);
 
   // Clamping of extreme values
   const clampedConfig = new ResonanceConfig({
     enabled: true,
+    stateInertia: 1.5,
+    phaseSwirl: -0.9,
+    angleWave: 2.5,
+    angleWaveFreq: 99,
     perceptionDrift: 0.99,
-    latentFeedback: 1.5,
-    latentDecay: 0.1,
-    noiseStrength: 0.99,
-    activationWarp: 2.0,
-    warpFrequency: 50.0,
+    harmonicWarp: 2.0,
+    coherentNoise: 0.99,
   });
+  assert.equal(clampedConfig.stateInertia, 0.95);
+  assert.equal(clampedConfig.phaseSwirl, -0.12);
+  assert.equal(clampedConfig.angleWave, 1.2);
+  assert.equal(clampedConfig.angleWaveFreq, 6);
   assert.equal(clampedConfig.perceptionDrift, 0.2);
-  assert.equal(clampedConfig.latentFeedback, 0.95);
-  assert.equal(clampedConfig.latentDecay, 0.5);
-  assert.equal(clampedConfig.noiseStrength, 0.5);
-  assert.equal(clampedConfig.activationWarp, 1.0);
-  assert.equal(clampedConfig.warpFrequency, 12.0);
+  assert.equal(clampedConfig.harmonicWarp, 1.0);
+  assert.equal(clampedConfig.coherentNoise, 0.35);
 
-  // Active uniform computation with dynamic drift and step seeds
+  // Active uniform computation with warp frequency ramp, drift, and step seeds
   const activeConfig = new ResonanceConfig({
     enabled: true,
+    stateInertia: 0.25,
+    phaseSwirl: 0.04,
+    angleWave: 0.3,
+    angleWaveFreq: 3,
     perceptionDrift: 0.01,
     perceptionPhase: 0.1,
-    latentFeedback: 0.25,
-    latentDecay: 0.98,
-    noiseStrength: 0.04,
-    activationWarp: 0.3,
+    harmonicWarp: 0.5,
+    coherentNoise: 0.04,
   });
   const u0 = activeConfig.toUniforms(0);
+  assert.equal(u0.resonanceActive, 1);
+  assert.equal(u0.stateInertia, 0.25);
+  assert.equal(u0.phaseSwirl, 0.04);
+  assert.equal(u0.angleWave, 0.3);
+  assert.equal(u0.angleWaveFreq, 3);
   assert.equal(u0.perceptionPhase, 0.1);
-  assert.equal(u0.latentFeedback, 0.25);
-  assert.equal(u0.noiseStrength, 0.04);
-  assert.equal(u0.activationWarp, 0.3);
+  assert.equal(u0.harmonicWarp, 0.5);
+  assert.ok(Math.abs(u0.warpFrequency - (1.5 + (Math.PI * 2 - 1.5) * 0.5)) < 1e-10);
+  assert.equal(u0.coherentNoise, 0.04);
   assert.equal(u0.stepSeed, 1013904223);
 
   const u50 = activeConfig.toUniforms(50);
   assert.ok(Math.abs(u50.perceptionPhase - (0.1 + 0.01 * 50)) < 1e-6);
   assert.notEqual(u50.stepSeed, u0.stepSeed);
+
+  const maxWarp = new ResonanceConfig({ enabled: true, harmonicWarp: 1.0 }).toUniforms(0);
+  assert.ok(Math.abs(maxWarp.warpFrequency - Math.PI * 2) < 1e-10);
 });
 
 test("RESONANCE_PRESETS are defined and within valid configuration bounds", () => {
   assert.ok(RESONANCE_PRESETS.off);
   assert.equal(RESONANCE_PRESETS.off.enabled, false);
 
-  for (const key of ["subtle", "full"]) {
+  for (const key of [
+    "breathing",
+    "liquid_drift",
+    "harmonic_pulse",
+    "bio_storm",
+    "crystalline",
+  ]) {
     const preset = RESONANCE_PRESETS[key];
     assert.ok(preset, `Preset ${key} must exist`);
     assert.equal(preset.enabled, true);
     const config = new ResonanceConfig(preset);
     assert.equal(config.enabled, true);
+    assert.ok(config.stateInertia >= 0.0 && config.stateInertia <= 0.95);
+    assert.ok(config.phaseSwirl >= -0.12 && config.phaseSwirl <= 0.12);
+    assert.ok(config.angleWave >= 0.0 && config.angleWave <= 1.2);
     assert.ok(config.perceptionDrift >= -0.2 && config.perceptionDrift <= 0.2);
-    assert.ok(config.latentFeedback >= 0.0 && config.latentFeedback <= 0.95);
-    assert.ok(config.latentDecay >= 0.5 && config.latentDecay <= 1.0);
-    assert.ok(config.noiseStrength >= 0.0 && config.noiseStrength <= 0.5);
-    assert.ok(config.activationWarp >= 0.0 && config.activationWarp <= 1.0);
+    assert.ok(config.harmonicWarp >= 0.0 && config.harmonicWarp <= 1.0);
+    assert.ok(config.coherentNoise >= 0.0 && config.coherentNoise <= 0.35);
   }
 });
 
-test("NeuralGrowthModel integrates perturbation resonance controls and forwards configuration to steps", async (t) => {
+test("NeuralGrowthModel integrates temporal resonance controls, presets, and legacy migrations", async (t) => {
   const { model, params, canvas, runtimes } = setup(t);
 
   const modeControl = model.controls.find((c) => c.key === "resonanceMode");
   assert.ok(modeControl);
   assert.equal(modeControl.default, "off");
+  assert.deepEqual(
+    modeControl.options.map((option) => option.value),
+    [
+      "off",
+      "breathing",
+      "liquid_drift",
+      "harmonic_pulse",
+      "bio_storm",
+      "crystalline",
+      "custom",
+    ],
+  );
 
-  // Normalization
-  assert.equal(model.normalizeStoredParameter("resonanceMode", "subtle"), "subtle");
-  assert.equal(model.normalizeStoredParameter("resonanceMode", "full"), "full");
+  // Normalization (including legacy preset names)
+  assert.equal(model.normalizeStoredParameter("resonanceMode", "subtle"), "breathing");
+  assert.equal(model.normalizeStoredParameter("resonanceMode", "full"), "harmonic_pulse");
+  assert.equal(model.normalizeStoredParameter("resonanceMode", "liquid_drift"), "liquid_drift");
   assert.equal(model.normalizeStoredParameter("resonanceMode", "invalid"), "off");
-  assert.equal(model.normalizeStoredParameter("resonanceDrift", 0.05), 0.05);
-  assert.equal(model.normalizeStoredParameter("resonanceFeedback", 0.5), 0.5);
-  assert.equal(model.normalizeStoredParameter("resonanceNoise", 0.1), 0.1);
-  assert.equal(model.normalizeStoredParameter("resonanceWarp", 0.7), 0.7);
+  assert.equal(model.normalizeStoredParameter("stateInertia", 0.5), 0.5);
+  assert.equal(model.normalizeStoredParameter("phaseSwirl", -0.04), -0.04);
+  assert.equal(model.normalizeStoredParameter("angleWave", 0.65), 0.65);
+  assert.equal(model.normalizeStoredParameter("perceptionDrift", 0.05), 0.05);
+  assert.equal(model.normalizeStoredParameter("harmonicWarp", 0.7), 0.7);
+  assert.equal(model.normalizeStoredParameter("coherentNoise", 0.1), 0.1);
 
-  // parameterDefaultsForChange maps preset values
-  const subtleDefaults = model.parameterDefaultsForChange("resonanceMode", "subtle");
-  assert.ok(subtleDefaults);
-  assert.equal(subtleDefaults.resonanceDrift, 0.01);
-  assert.equal(subtleDefaults.resonanceFeedback, 0.20);
+  // parameterDefaultsForChange maps preset values and leaves echo untouched
+  const breathingDefaults = model.parameterDefaultsForChange("resonanceMode", "breathing");
+  assert.deepEqual(breathingDefaults, {
+    stateInertia: 0.35,
+    phaseSwirl: 0.025,
+    angleWave: 0.18,
+    perceptionDrift: 0,
+    harmonicWarp: 0,
+    coherentNoise: 0.015,
+  });
 
-  const fullDefaults = model.parameterDefaultsForChange("resonanceMode", "full");
-  assert.ok(fullDefaults);
-  assert.equal(fullDefaults.resonanceDrift, 0.03);
-  assert.equal(fullDefaults.resonanceFeedback, 0.45);
-  assert.equal(fullDefaults.resonanceWarp, 0.25);
+  const harmonicDefaults = model.parameterDefaultsForChange("resonanceMode", "harmonic_pulse");
+  assert.deepEqual(harmonicDefaults, {
+    stateInertia: 0.15,
+    phaseSwirl: 0.04,
+    angleWave: 0.25,
+    perceptionDrift: 0,
+    harmonicWarp: 0.18,
+    coherentNoise: 0.01,
+  });
 
   // Switching preset via onParameterChange updates slider values
-  model.onParameterChange("resonanceMode", "full");
-  assert.equal(model.parameters.resonanceMode, "full");
-  assert.equal(model.parameters.resonanceWarp, 0.25);
+  model.onParameterChange("resonanceMode", "crystalline");
+  assert.equal(model.parameters.resonanceMode, "crystalline");
+  assert.equal(model.parameters.stateInertia, 0.55);
+  assert.equal(model.parameters.phaseSwirl, -0.03);
+  assert.equal(model.parameters.harmonicWarp, 0.22);
 
   // Modifying slider shifts mode to custom
-  model.onParameterChange("resonanceDrift", 0.08);
+  model.onParameterChange("perceptionDrift", 0.08);
   assert.equal(model.parameters.resonanceMode, "custom");
-  assert.equal(model.parameters.resonanceDrift, 0.08);
+  assert.equal(model.parameters.perceptionDrift, 0.08);
 
   // _getResonanceConfig produces valid ResonanceConfig
   const customConfig = model._getResonanceConfig();
@@ -1088,10 +1172,177 @@ test("NeuralGrowthModel integrates perturbation resonance controls and forwards 
   await model.render(canvas, { ...params, growthSpeed: 30 }, 0.04, { advanceSimulation: true });
   assert.ok(runtime.lastStepOptions.resonance instanceof ResonanceConfig);
 
-  // Reset to off returns disabled config
+  // Reset to off zeros all six base fields and returns disabled config.
   model.onParameterChange("resonanceMode", "off");
-  const offConfig = model._getResonanceConfig();
-  assert.equal(offConfig.enabled, false);
+  for (const key of [
+    "stateInertia",
+    "phaseSwirl",
+    "angleWave",
+    "perceptionDrift",
+    "harmonicWarp",
+    "coherentNoise",
+  ]) {
+    assert.equal(model.parameters[key], 0, key);
+  }
+  assert.equal(model._getResonanceConfig().enabled, false);
+
+  // Zero edit while off stays off; nonzero edit flips to custom and activates.
+  assert.equal(model.parameterDefaultsForChange("perceptionDrift", 0), null);
+  model.onParameterChange("perceptionDrift", 0);
+  assert.equal(model.parameters.resonanceMode, "off");
+  assert.equal(model._getResonanceConfig().enabled, false);
+
+  assert.deepEqual(
+    model.parameterDefaultsForChange("coherentNoise", 0.05),
+    { resonanceMode: "custom" },
+  );
+  model.onParameterChange("coherentNoise", 0.05);
+  assert.equal(model.parameters.resonanceMode, "custom");
+  assert.equal(model._getResonanceConfig().enabled, true);
+  assert.equal(model._getResonanceConfig().coherentNoise, 0.05);
+
+  // Effective (modulated) values enable resonance even when resonanceMode is "off".
+  model.onParameterChange("resonanceMode", "off");
+  const modulatedFromOff = model._getResonanceConfig({
+    ...model.parameters,
+    resonanceMode: "off",
+    stateInertia: 0.3,
+  });
+  assert.equal(modulatedFromOff.enabled, true);
+  assert.equal(modulatedFromOff.stateInertia, 0.3);
+
+  // Near-zero effective values keep the fast-path disabled.
+  assert.equal(
+    model._getResonanceConfig({
+      ...model.parameters,
+      resonanceMode: "custom",
+      stateInertia: 0,
+      phaseSwirl: 0,
+      angleWave: 0,
+      perceptionDrift: 1e-7,
+      harmonicWarp: 0,
+      coherentNoise: 0,
+    }).enabled,
+    false,
+  );
+
+  // Legacy saved runs: "off" without latentMomentum zeros dormant fields and deletes legacy keys.
+  const migratedOff = model.migrateStoredParameters({
+    resonanceMode: "off",
+    resonanceDrift: 0.05,
+    resonanceFeedback: 0.4,
+    resonanceNoise: 0.1,
+    resonanceWarp: 0.2,
+  });
+  assert.equal(migratedOff.resonanceMode, "off");
+  for (const key of ["resonanceDrift", "resonanceFeedback", "resonanceNoise", "resonanceWarp", "latentMomentum"]) {
+    assert.equal(Object.hasOwn(migratedOff, key), false, key);
+  }
+
+  // Legacy "off" with nonzero latentMomentum preserves it into stateInertia and sets custom.
+  const migratedMomentum = model.migrateStoredParameters({
+    resonanceMode: "off",
+    resonanceDrift: 0.05,
+    resonanceFeedback: 0.4,
+    resonanceNoise: 0.1,
+    resonanceWarp: 0.2,
+    latentMomentum: 0.4,
+  });
+  assert.equal(migratedMomentum.resonanceMode, "custom");
+  assert.equal(migratedMomentum.stateInertia, 0.4);
+  assert.equal(Object.hasOwn(migratedMomentum, "resonanceDrift"), false);
+  assert.equal(Object.hasOwn(migratedMomentum, "latentMomentum"), false);
+
+  // Legacy preset names map to new presets and merge feedback/momentum via max.
+  const migratedSubtle = model.migrateStoredParameters({
+    resonanceMode: "subtle",
+    resonanceDrift: 0.01,
+    resonanceFeedback: 0.2,
+    latentMomentum: 0.35,
+    resonanceNoise: 0.015,
+    resonanceWarp: 0.1,
+  });
+  assert.equal(migratedSubtle.resonanceMode, "breathing");
+  assert.equal(migratedSubtle.perceptionDrift, 0.01);
+  assert.equal(migratedSubtle.stateInertia, 0.35);
+  assert.equal(migratedSubtle.coherentNoise, 0.015);
+  assert.equal(migratedSubtle.harmonicWarp, 0.1);
+
+  const migratedFull = model.migrateStoredParameters({ resonanceMode: "full" });
+  assert.equal(migratedFull.resonanceMode, "harmonic_pulse");
+
+  const preservedCustom = model.migrateStoredParameters({
+    resonanceMode: "custom",
+    perceptionDrift: 0.05,
+  });
+  assert.equal(preservedCustom.perceptionDrift, 0.05);
+
+  // Audio route migration prefers active resonanceFeedback over latentMomentum,
+  // promotes active latentMomentum if feedback is "none", and preserves explicit stateInertia.
+  assert.deepEqual(
+    model.migrateAudioRoutes({
+      resonanceDrift: { source: "audioLow", depth: 0.2 },
+      resonanceFeedback: { source: "kick", depth: 0.5 },
+      latentMomentum: { source: "audioMid", depth: 0.3 },
+    }),
+    {
+      perceptionDrift: { source: "audioLow", depth: 0.2 },
+      stateInertia: { source: "kick", depth: 0.5 },
+    },
+  );
+  assert.deepEqual(
+    model.migrateAudioRoutes({
+      resonanceFeedback: { source: "none", depth: 0 },
+      latentMomentum: { source: "audioMid", depth: 0.3 },
+    }),
+    {
+      stateInertia: { source: "audioMid", depth: 0.3 },
+    },
+  );
+  assert.deepEqual(
+    model.migrateAudioRoutes({
+      stateInertia: { source: "audioHigh", depth: 0.1 },
+      resonanceFeedback: { source: "kick", depth: 0.5 },
+    }),
+    {
+      stateInertia: { source: "audioHigh", depth: 0.1 },
+    },
+  );
+
+  // LFO route migration prefers enabled legacy entry and preserves explicit stateInertia.
+  assert.deepEqual(
+    model.migrateLfoRoutes({
+      resonanceNoise: { enabled: true, rate: 0.5 },
+      resonanceFeedback: { enabled: false, rate: 0.2 },
+      latentMomentum: { enabled: true, rate: 0.8 },
+    }),
+    {
+      coherentNoise: { enabled: true, rate: 0.5 },
+      stateInertia: { enabled: true, rate: 0.8 },
+    },
+  );
+  assert.deepEqual(
+    model.migrateLfoRoutes({
+      stateInertia: { enabled: false, rate: 0.1 },
+      latentMomentum: { enabled: true, rate: 0.8 },
+    }),
+    {
+      stateInertia: { enabled: false, rate: 0.1 },
+    },
+  );
+
+  // palettePhase documents Phenotype/Native RGB behavior.
+  const phaseCtrl = model.controls.find((c) => c.key === "palettePhase");
+  assert.match(phaseCtrl.help, /Phenotype/);
+  assert.match(phaseCtrl.help, /Native RGB/);
+
+  // Item 4: clamping at the same value while in breathing/harmonic_pulse does not flip to custom.
+  model.onParameterChange("resonanceMode", "breathing");
+  assert.equal(model.parameterDefaultsForChange("harmonicWarp", 0), null);
+  model.onParameterChange("harmonicWarp", 0);
+  assert.equal(model.parameters.resonanceMode, "breathing");
+  model.onParameterChange("harmonicWarp", 0.2);
+  assert.equal(model.parameters.resonanceMode, "custom");
 });
 
 test("NeuralGrowthModel integrates coordinate geometry controls (strength, center, softness)", () => {
@@ -1419,6 +1670,100 @@ test("audio frames never dispatch automatic spores or ripples; recovery spores d
   assert.equal(model._activeRipples?.length || 0, 0);
 });
 
+test("Kick and multi-band audio presets trigger display-only ripples, steady echo holds, and clean up safely", async (context) => {
+  const { model, params, canvas, runtimes } = setup(context);
+  await model.render(canvas, { ...params, audioPreset: "kick" }, 0);
+  model.setClockRunning(true);
+  const t0 = 1000;
+  const baseLevels = {
+    generation: 2,
+    beatId: 3,
+    hasSignal: true,
+    beatStrength: 0,
+    kick: 0.4,
+    low: 0.8,
+    mid: 0.2,
+    high: 0.1,
+    onsetTimestamp: t0,
+  };
+  // First frame primes beatId/generation without a phantom ripple.
+  model.onAudioFrame(baseLevels, t0, () => ({ ...params, audioPreset: "kick" }), true);
+  assert.equal(model._activeRipples?.length || 0, 0);
+
+  // Stale or non-finite onsetTimestamp is ignored.
+  model.onAudioFrame(
+    { ...baseLevels, beatId: 4, onsetTimestamp: -Infinity },
+    t0 + 20,
+    () => ({ ...params, audioPreset: "kick" }),
+    true,
+  );
+  assert.equal(model._activeRipples?.length || 0, 0);
+
+  // Fresh rising beatId fires ripple using lastBeat.strength fallback and holds steady echoDecay.
+  model.onAudioFrame(
+    { ...baseLevels, beatId: 5, onsetTimestamp: t0 + 40 },
+    t0 + 50,
+    () => ({ ...params, audioPreset: "kick" }),
+    true,
+    { beatId: 5, strength: 0.9 },
+  );
+  assert.equal(model._activeRipples.length, 1);
+  assert.equal(model._activeRipples[0].automatic, true);
+  assert.ok(model.isDynamic({ ...params, growthSpeed: 0, echoDecay: 0 }));
+
+  // After 200ms within the hold window, echoHoldDecay remains steady (no double-exponential collapse).
+  model.onAudioFrame(
+    { ...baseLevels, beatId: 5, kick: 0, hasSignal: false },
+    t0 + 250,
+    () => ({ ...params, audioPreset: "kick" }),
+    true,
+  );
+  assert.equal(model.getAudioEffectDiagnostics().echoHoldDecay, 0.91);
+  assert.ok(model.getAudioEffectDiagnostics().echoHoldRemainingMs > 0);
+  await model.render(canvas, { ...params, audioPreset: "kick", echoDecay: 0 }, 0.1);
+  assert.equal(runtimes[0].lastDrawOptions.echoDecay, 0.91);
+  assert.ok(runtimes[0].lastDrawOptions.echoChroma > 0.05);
+  assert.ok(runtimes[0].lastDrawOptions.zoom > 1);
+  assert.equal(runtimes[0].disturbances.length, 0);
+
+  // low_breath produces visible zoom/echo response on default cartesian geometry.
+  model.onAudioFrame(
+    { ...baseLevels, beatId: 5, low: 0.9 },
+    t0 + 260,
+    () => ({ ...params, audioPreset: "low_breath", coordinateTransform: "cartesian" }),
+    true,
+  );
+  assert.equal(model._activeRipples.length, 0); // preset switch cleared auto ripples
+  model.onAudioFrame(
+    { ...baseLevels, beatId: 5, low: 0.9 },
+    t0 + 280,
+    () => ({ ...params, audioPreset: "low_breath", coordinateTransform: "cartesian" }),
+    true,
+  );
+  assert.ok(model.getAudioEffectDiagnostics().zoomPulse > 0.04);
+  assert.ok(model.getAudioEffectDiagnostics().echoHoldDecay >= 0.84);
+
+  // Missing beatId is handled gracefully without throwing.
+  model.onAudioFrame(
+    { generation: 2, hasSignal: true, low: 0.5 },
+    t0 + 300,
+    () => ({ ...params, audioPreset: "kick" }),
+    true,
+  );
+  // cancelAudio clears transient pulses and _lastEchoTime.
+  model.cancelAudio({ reason: "test-stop" });
+  assert.equal(model.getAudioEffectDiagnostics().echoHoldDecay, 0);
+  assert.equal(model._lastEchoTime, null);
+
+  // Item 3c-A: _nativeProjectionReliable requires palette === "native".
+  model.parameters.palette = "spectral";
+  model.parameters.palettePhase = 0;
+  model.parameters.channelView = "phenotype";
+  assert.equal(model._nativeProjectionReliable(), false);
+  model.parameters.palette = "native";
+  assert.equal(model._nativeProjectionReliable(), true);
+});
+
 test("legacy guidance parameters are ignored while pure NCA state and temporal controls remain usable", async (context) => {
   const { model, params, canvas, runtimes } = setup(context);
   const retired = {
@@ -1428,10 +1773,13 @@ test("legacy guidance parameters are ignored while pure NCA state and temporal c
   };
   const restored = sanitizeParameters(model, { ...params, ...retired, latentMomentum: 0.4 });
   for (const key of Object.keys(retired)) assert.equal(Object.hasOwn(restored, key), false, key);
+  assert.equal(restored.stateInertia, 0.4);
+  assert.equal(restored.resonanceMode, "custom");
   await model.render(canvas, restored, 0);
   model.step();
   assert.equal(runtimes[0].steps, 1);
-  assert.equal(runtimes[0].lastStepOptions.latentMomentum, 0.4);
+  assert.equal(runtimes[0].lastStepOptions.resonance.stateInertia, 0.4);
+  assert.equal(Object.hasOwn(runtimes[0].lastStepOptions, "latentMomentum"), false);
   for (const key of Object.keys(retired)) assert.equal(Object.hasOwn(runtimes[0].lastStepOptions, key), false, key);
 });
 
@@ -1610,4 +1958,259 @@ test("paused redraws synchronize geometry controls without advancing or reading 
     assert.match(guidance.text, /Rotates.*Folds controls the petal count/);
     assert.doesNotMatch(guidance.text, /Modulates.*count/);
   }
+});
+
+test("pattern profiles validate across all 161 catalog entries and fall back cleanly for custom checkpoints", () => {
+  const validForm = new Set(["directional", "organic", "sparse", "unknown"]);
+  const validColor = new Set(["neutral", "balanced", "bright", "high_chroma", "unknown"]);
+  const validWarp = new Set(["resilient", "moderate", "delicate", "unknown"]);
+  const validMotion = new Set(["settled", "lively", "unknown"]);
+  const validSource = new Set(["measured", "curated", "unclassified"]);
+
+  assert.equal(Object.keys(PATTERN_PROFILES).length, PATTERNS.length);
+  for (const pattern of PATTERNS) {
+    const profile = getPatternProfile(pattern.id);
+    assert.ok(validForm.has(profile.form), `${pattern.id} form: ${profile.form}`);
+    assert.ok(validColor.has(profile.color), `${pattern.id} color: ${profile.color}`);
+    assert.ok(validWarp.has(profile.warpTolerance), `${pattern.id} warp: ${profile.warpTolerance}`);
+    assert.ok(validMotion.has(profile.motion), `${pattern.id} motion: ${profile.motion}`);
+    assert.ok(validSource.has(profile.source), `${pattern.id} source: ${profile.source}`);
+    assert.notEqual(profile.source, "unclassified", `${pattern.id} should be classified`);
+  }
+  assert.equal(getPatternProfile("custom:user-123"), UNCLASSIFIED_PROFILE);
+  assert.equal(getPatternProfile("nonexistent-pattern"), UNCLASSIFIED_PROFILE);
+  assert.equal(getPatternProfile(null), UNCLASSIFIED_PROFILE);
+  assert.equal(Object.isFrozen(PATTERN_PROFILES), true);
+});
+
+test("evaluatePatternHints prioritizes one calm heads-up per slot from base parameters", () => {
+  const delicate = {
+    form: "directional",
+    color: "bright",
+    warpTolerance: "delicate",
+    motion: "settled",
+    source: "measured",
+    stats: { meanSat: 0.08 },
+  };
+  const hints = evaluatePatternHints(delicate, {
+    resonanceMode: "crystalline",
+    harmonicWarp: 0.22,
+    perceptionDrift: 0.02,
+    angleWave: 0.6,
+    palette: "native",
+    audioPreset: "kick",
+    channelView: "fast_signals",
+    coordinateTransform: "cartesian",
+    echoDecay: 0,
+  });
+  assert.match(hints.pattern, /Rough guide:/);
+  assert.match(hints.pattern, /Often pairs well with:/);
+  assert.equal(hints.temporal.tag, "heads-up");
+  assert.match(hints.temporal.text, /Harmonic Warp/);
+  assert.equal(hints.audio.tag, "heads-up");
+  assert.match(hints.audio.text, /Phenotype/);
+  assert.equal(hints.display.tag, "heads-up");
+  assert.match(hints.display.text, /Native RGB/);
+
+  // Neutral low-sat native hue shift note fires in Phenotype view.
+  const neutralAudio = evaluatePatternHints(
+    { ...delicate, color: "neutral" },
+    { audioPreset: "prism", palette: "native", channelView: "phenotype" },
+  );
+  assert.equal(neutralAudio.audio.tag, "heads-up");
+  assert.match(neutralAudio.audio.text, /low-saturation Native RGB/);
+
+  // low_breath and full_kit on cartesian emit no obsolete geometry warning.
+  const cleanPattern = {
+    form: "organic",
+    color: "balanced",
+    warpTolerance: "resilient",
+    motion: "lively",
+    source: "measured",
+    stats: { meanSat: 0.35 },
+  };
+  assert.equal(
+    evaluatePatternHints(cleanPattern, {
+      audioPreset: "low_breath",
+      palette: "native",
+      channelView: "phenotype",
+      coordinateTransform: "cartesian",
+    }).audio,
+    null,
+  );
+  assert.equal(
+    evaluatePatternHints(cleanPattern, {
+      audioPreset: "full_kit",
+      palette: "native",
+      channelView: "phenotype",
+      coordinateTransform: "cartesian",
+    }).audio,
+    null,
+  );
+
+  // Moderate warpTolerance stays quiet at preset levels (0.22) and warns >= 0.30.
+  assert.equal(
+    evaluatePatternHints(
+      { ...cleanPattern, warpTolerance: "moderate" },
+      { resonanceMode: "crystalline", harmonicWarp: 0.22 },
+    ).temporal,
+    null,
+  );
+  assert.match(
+    evaluatePatternHints(
+      { ...cleanPattern, warpTolerance: "moderate" },
+      { resonanceMode: "custom", harmonicWarp: 0.32 },
+    ).temporal.text,
+    /Above ~0\.30 Harmonic Warp/,
+  );
+
+  // Bright low-saturation gray pattern still triggers the Native RGB audio hint via stats.meanSat.
+  assert.match(
+    evaluatePatternHints(
+      { ...cleanPattern, color: "bright", stats: { meanSat: 0.04 } },
+      { audioPreset: "kick", palette: "native", channelView: "phenotype" },
+    ).audio.text,
+    /low-saturation Native RGB/,
+  );
+
+  // Dark-background strong grid/stripe rescues sparse -> directional at max(C2, C4) >= 0.55.
+  assert.equal(
+    classifyPatternTraits({
+      darkShare: 0.42,
+      orient2Fold: 0.01,
+      orient4Fold: 0.71,
+      meanLuma: 0.21,
+      rawWhiteShare: 0.0,
+      meanSat: 0.5,
+      motionRgbDelta: 0.05,
+      motionHiddenDelta: 0.04,
+      warpRgbClipJump: 0,
+      warpHiddenClipJump: 0,
+      warpContrastRatio: 0.95,
+      warpLumaShift: 0,
+    }).form,
+    "directional",
+  );
+  assert.equal(
+    classifyPatternTraits({
+      darkShare: 0.35,
+      orient2Fold: 0.33,
+      orient4Fold: 0.09,
+      meanLuma: 0.24,
+      rawWhiteShare: 0.0,
+      meanSat: 0.36,
+      motionRgbDelta: 0.05,
+      motionHiddenDelta: 0.04,
+      warpRgbClipJump: 0,
+      warpHiddenClipJump: 0,
+      warpContrastRatio: 0.95,
+      warpLumaShift: 0,
+    }).form,
+    "sparse",
+  );
+
+  // Sparse noise/inertia, directional drift, settled off, and unclassified starter hints.
+  assert.match(
+    evaluatePatternHints(
+      { ...cleanPattern, form: "directional" },
+      { resonanceMode: "custom", perceptionDrift: 0.02 },
+    ).temporal.text,
+    /directional stripes\/grids/,
+  );
+  assert.match(
+    evaluatePatternHints(
+      { ...cleanPattern, form: "sparse" },
+      { resonanceMode: "custom", coherentNoise: 0.1 },
+    ).temporal.text,
+    /sparse motifs/,
+  );
+  assert.match(
+    evaluatePatternHints(
+      { ...cleanPattern, motion: "settled" },
+      { resonanceMode: "off" },
+    ).temporal.text,
+    /settle quickly/,
+  );
+  assert.match(
+    evaluatePatternHints(UNCLASSIFIED_PROFILE, { resonanceMode: "off" }).temporal.text,
+    /Unclassified checkpoint/,
+  );
+  assert.match(
+    evaluatePatternHints(
+      { ...cleanPattern, motion: "settled" },
+      {
+        audioPreset: "kick",
+        palette: "native",
+        channelView: "phenotype",
+        coordinateTransform: "cartesian",
+        echoDecay: 0,
+        resonanceMode: "off",
+      },
+    ).audio.text,
+    /settled Cartesian field/,
+  );
+});
+
+test("mergePatternProfiles preserves curated entries and manual notes across re-runs", () => {
+  const existing = {
+    a: { form: "organic", color: "balanced", warpTolerance: "moderate", motion: "settled", source: "curated", note: "Keep me", stats: { meanLuma: 0.5 } },
+    b: { form: "organic", color: "balanced", warpTolerance: "moderate", motion: "settled", source: "measured", note: "Measured note", stats: { meanLuma: 0.4 } },
+  };
+  const measured = {
+    a: { form: "sparse", color: "bright", warpTolerance: "delicate", motion: "lively", source: "measured", stats: { meanLuma: 0.9 } },
+    b: { form: "directional", color: "neutral", warpTolerance: "resilient", motion: "lively", source: "measured", stats: { meanLuma: 0.2 } },
+  };
+  const kept = mergePatternProfiles(existing, measured, { refreshStats: false });
+  assert.equal(kept.a.source, "curated");
+  assert.equal(kept.a.form, "organic");
+  assert.equal(kept.a.note, "Keep me");
+  assert.equal(kept.a.stats.meanLuma, 0.5);
+  assert.equal(kept.b.form, "directional");
+  assert.equal(kept.b.note, "Measured note");
+
+  const refreshed = mergePatternProfiles(existing, measured, { refreshStats: true });
+  assert.equal(refreshed.a.form, "organic");
+  assert.equal(refreshed.a.source, "curated");
+  assert.equal(refreshed.a.note, "Keep me");
+  assert.equal(refreshed.a.stats.meanLuma, 0.9);
+});
+
+test("computeStateMetrics distinguishes flat, striped, and cross-hatched toroidal fields", () => {
+  const size = 32;
+  const makeState = (fn) => {
+    const data = new Uint8Array(size * size * 12).fill(127);
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const b = Math.round(fn(x, y));
+        const base = (y * size + x) * 12;
+        data[base] = data[base + 1] = data[base + 2] = b;
+      }
+    }
+    return data;
+  };
+  const flat = computeStateMetrics(makeState(() => 127), size);
+  assert.equal(flat.localCoherence5, 0);
+  assert.equal(flat.localCoherence11, 0);
+  assert.equal(flat.globalCoherence, 0);
+  assert.equal(flat.orient2Fold, 0);
+  assert.equal(flat.orient4Fold, 0);
+  assert.equal(flat.meanSat, 0);
+
+  const stripes = computeStateMetrics(
+    makeState((x) => (x % 8 < 4 ? 85 : 165)),
+    size,
+  );
+  assert.ok(stripes.localCoherence11 > 0.9, `stripes c11=${stripes.localCoherence11}`);
+  assert.ok(stripes.globalCoherence > 0.9, `stripes global=${stripes.globalCoherence}`);
+  assert.ok(stripes.orient2Fold > 0.9, `stripes C2=${stripes.orient2Fold}`);
+  assert.ok(stripes.orient4Fold > 0.9, `stripes C4=${stripes.orient4Fold}`);
+
+  const grid = computeStateMetrics(
+    makeState((x, y) => (x % 16 < 2 || y % 16 < 2 ? 170 : 85)),
+    size,
+  );
+  assert.ok(grid.localCoherence5 > 0.5, `grid c5=${grid.localCoherence5}`);
+  assert.ok(grid.globalCoherence < 0.2, `grid global=${grid.globalCoherence}`);
+  assert.ok(grid.orient2Fold < 0.2, `grid C2=${grid.orient2Fold}`);
+  assert.ok(grid.orient4Fold > 0.85, `grid C4=${grid.orient4Fold}`);
 });

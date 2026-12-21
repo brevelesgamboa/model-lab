@@ -1,4 +1,5 @@
 export const DEBUG_SYNTH_PRESETS = Object.freeze([
+  { value: "silence", label: "Digital Silence" },
   { value: "kick-pulse", label: "Kick Pulse" },
   { value: "full-kit", label: "Full Kit Groove" },
   { value: "low-70", label: "Low 70 Hz" },
@@ -65,6 +66,7 @@ export function createDebugSignalGenerator({
   let activeMode = "off"; // "off" | "preset" | "oneshot"
   let error = null;
 
+  let pendingToken = null;
   let context = null;
   let masterGain = null;
   let monitorGain = null;
@@ -369,6 +371,7 @@ export function createDebugSignalGenerator({
     stopVoices();
     if (!context || !masterGain || activeMode !== "preset") return;
     stepIndex = 0;
+    if (preset === "silence") return;
     if (preset === "low-70") {
       startContinuousSines([[70, 0.35]]);
       return;
@@ -405,7 +408,7 @@ export function createDebugSignalGenerator({
       return true;
     }
     error = null;
-    const connected = await rhythmController.connectNodeSource(
+    const connection = rhythmController.connectNodeSource(
       (ctx) => {
         context = ctx;
         masterGain = ctx.createGain();
@@ -423,6 +426,13 @@ export function createDebugSignalGenerator({
       },
       { sourceType: "debug-synth" },
     );
+    pendingToken = rhythmController.sessionToken;
+    let connected;
+    try {
+      connected = await connection;
+    } finally {
+      pendingToken = null;
+    }
     if (!connected) {
       teardownGraph();
       return false;
@@ -450,7 +460,8 @@ export function createDebugSignalGenerator({
 
   function stop() {
     error = null;
-    if (rhythmController?.sourceType === "debug-synth") {
+    if (rhythmController?.sourceType === "debug-synth" ||
+        (pendingToken !== null && pendingToken === rhythmController?.sessionToken)) {
       rhythmController.stop();
     } else {
       teardownGraph();

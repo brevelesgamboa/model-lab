@@ -1,92 +1,122 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
- * Neural Growth Perturbation and Non-Linear Resonance Configuration
+ * Neural Growth Temporal / Resonance Configuration
  */
+
+const clampRange = (value, min, max, fallback = 0.0) =>
+  Number.isFinite(Number(value))
+    ? Math.max(min, Math.min(max, Number(value)))
+    : fallback;
 
 export class ResonanceConfig {
   constructor({
     enabled = false,
+    stateInertia = 0.0,
+    phaseSwirl = 0.0,
+    angleWave = 0.0,
+    angleWaveFreq = 2.0,
     perceptionDrift = 0.0,
     perceptionPhase = 0.0,
-    latentFeedback = 0.0,
-    latentDecay = 1.0,
-    noiseStrength = 0.0,
-    activationWarp = 0.0,
-    warpFrequency = 3.14159,
+    harmonicWarp = 0.0,
+    coherentNoise = 0.0,
   } = {}) {
     this.enabled = Boolean(enabled);
-    this.perceptionDrift = Number.isFinite(Number(perceptionDrift))
-      ? Math.max(-0.2, Math.min(0.2, Number(perceptionDrift)))
-      : 0.0;
+    this.stateInertia = clampRange(stateInertia, 0.0, 0.95);
+    this.phaseSwirl = clampRange(phaseSwirl, -0.12, 0.12);
+    this.angleWave = clampRange(angleWave, 0.0, 1.2);
+    this.angleWaveFreq = Math.max(1, Math.min(6, Math.round(Number(angleWaveFreq) || 2)));
+    this.perceptionDrift = clampRange(perceptionDrift, -0.2, 0.2);
     this.perceptionPhase = Number.isFinite(Number(perceptionPhase))
       ? Number(perceptionPhase)
       : 0.0;
-    this.latentFeedback = Number.isFinite(Number(latentFeedback))
-      ? Math.max(0.0, Math.min(0.95, Number(latentFeedback)))
-      : 0.0;
-    this.latentDecay = Number.isFinite(Number(latentDecay))
-      ? Math.max(0.5, Math.min(1.0, Number(latentDecay)))
-      : 1.0;
-    this.noiseStrength = Number.isFinite(Number(noiseStrength))
-      ? Math.max(0.0, Math.min(0.5, Number(noiseStrength)))
-      : 0.0;
-    this.activationWarp = Number.isFinite(Number(activationWarp))
-      ? Math.max(0.0, Math.min(1.0, Number(activationWarp)))
-      : 0.0;
-    this.warpFrequency = Number.isFinite(Number(warpFrequency))
-      ? Math.max(0.1, Math.min(12.0, Number(warpFrequency)))
-      : 3.14159;
+    this.harmonicWarp = clampRange(harmonicWarp, 0.0, 1.0);
+    this.coherentNoise = clampRange(coherentNoise, 0.0, 0.35);
   }
 
   toUniforms(stepCount = 0) {
     if (!this.enabled) {
       return {
+        resonanceActive: 0,
+        stateInertia: 0.0,
+        phaseSwirl: 0.0,
+        angleWave: 0.0,
+        angleWaveFreq: this.angleWaveFreq,
         perceptionPhase: 0.0,
-        latentFeedback: 0.0,
-        latentDecay: 1.0,
-        noiseStrength: 0.0,
-        activationWarp: 0.0,
-        warpFrequency: 3.14159,
+        harmonicWarp: 0.0,
+        warpFrequency: 1.5,
+        coherentNoise: 0.0,
         stepSeed: 0,
       };
     }
-    const driftOffset = this.perceptionDrift * stepCount;
+    const warpFrequency = 1.5 + (Math.PI * 2 - 1.5) * this.harmonicWarp;
     return {
-      perceptionPhase: this.perceptionPhase + driftOffset,
-      latentFeedback: this.latentFeedback,
-      latentDecay: this.latentDecay,
-      noiseStrength: this.noiseStrength,
-      activationWarp: this.activationWarp,
-      warpFrequency: this.warpFrequency,
+      resonanceActive: 1,
+      stateInertia: this.stateInertia,
+      phaseSwirl: this.phaseSwirl,
+      angleWave: this.angleWave,
+      angleWaveFreq: this.angleWaveFreq,
+      perceptionPhase: this.perceptionPhase + this.perceptionDrift * stepCount,
+      harmonicWarp: this.harmonicWarp,
+      warpFrequency,
+      coherentNoise: this.coherentNoise,
       stepSeed: (stepCount * 1664525 + 1013904223) >>> 0,
     };
   }
 }
 
 export const RESONANCE_PRESETS = Object.freeze({
-  off: {
+  off: Object.freeze({
     enabled: false,
+    stateInertia: 0.0,
+    phaseSwirl: 0.0,
+    angleWave: 0.0,
     perceptionDrift: 0.0,
-    latentFeedback: 0.0,
-    latentDecay: 1.0,
-    noiseStrength: 0.0,
-    activationWarp: 0.0,
-  },
-  subtle: {
+    harmonicWarp: 0.0,
+    coherentNoise: 0.0,
+  }),
+  breathing: Object.freeze({
     enabled: true,
+    stateInertia: 0.35,
+    phaseSwirl: 0.025,
+    angleWave: 0.18,
+    perceptionDrift: 0.0,
+    harmonicWarp: 0.0,
+    coherentNoise: 0.015,
+  }),
+  liquid_drift: Object.freeze({
+    enabled: true,
+    stateInertia: 0.25,
+    phaseSwirl: 0.015,
+    angleWave: 0.65,
     perceptionDrift: 0.01,
-    latentFeedback: 0.20,
-    latentDecay: 0.98,
-    noiseStrength: 0.015,
-    activationWarp: 0.0,
-  },
-  full: {
+    harmonicWarp: 0.0,
+    coherentNoise: 0.03,
+  }),
+  harmonic_pulse: Object.freeze({
     enabled: true,
-    perceptionDrift: 0.03,
-    latentFeedback: 0.45,
-    latentDecay: 0.95,
-    noiseStrength: 0.06,
-    activationWarp: 0.25,
-  },
+    stateInertia: 0.15,
+    phaseSwirl: 0.04,
+    angleWave: 0.25,
+    perceptionDrift: 0.0,
+    harmonicWarp: 0.18,
+    coherentNoise: 0.01,
+  }),
+  bio_storm: Object.freeze({
+    enabled: true,
+    stateInertia: 0.1,
+    phaseSwirl: 0.06,
+    angleWave: 0.85,
+    perceptionDrift: -0.015,
+    harmonicWarp: 0.12,
+    coherentNoise: 0.08,
+  }),
+  crystalline: Object.freeze({
+    enabled: true,
+    stateInertia: 0.55,
+    phaseSwirl: -0.03,
+    angleWave: 0.12,
+    perceptionDrift: 0.02,
+    harmonicWarp: 0.22,
+    coherentNoise: 0.0,
+  }),
 });
-

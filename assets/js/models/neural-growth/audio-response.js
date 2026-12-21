@@ -4,16 +4,95 @@ import {
 } from "../../core/modulation-matrix.js";
 
 export const AUDIO_PRESETS = Object.freeze([
-  { value: "off", label: "Off", routes: {} },
+  { value: "off", label: "Off", routes: {}, impulses: null },
   {
     value: "kick",
     label: "Kick",
     routes: {
-      echoDecay: { source: "audioBeat", depth: 0.8, ceiling: 0.7 },
-      palettePhase: { source: "audioBeat", depth: 0.18 },
+      palettePhase: { source: "audioBeat", depth: 0.25 },
+    },
+    impulses: {
+      kick: {
+        ripple: { radius: 0.65, amplitude: 1.35, duration: 0.55 },
+        echoHoldDecay: 0.91,
+        echoHoldSeconds: 0.45,
+        driftBoost: 0.55,
+        chromaBoost: 0.25,
+        zoomPulse: 0.04,
+      },
+    },
+  },
+  {
+    value: "low_breath",
+    label: "Low Breath",
+    routes: {
+      geometryStrength: { source: "audioLow", depth: 0.4 },
+    },
+    impulses: {
+      low: {
+        zoomPulse: 0.065,
+        echoFloorDecay: 0.84,
+        echoHoldSeconds: 0.24,
+        driftBoost: 0.35,
+        chromaBoost: 0.08,
+      },
+    },
+  },
+  {
+    value: "prism",
+    label: "Prism Shimmer",
+    routes: {
+      palettePhase: { source: "audioHigh", depth: 0.38 },
+      echoDrift: { source: "audioMid", depth: 0.6 },
+    },
+    impulses: {
+      high: {
+        chromaBoost: 0.32,
+        echoFloorDecay: 0.78,
+        echoHoldSeconds: 0.2,
+      },
+      mid: {
+        driftBoost: 0.45,
+      },
+    },
+  },
+  {
+    value: "full_kit",
+    label: "Full Kit",
+    routes: {
+      palettePhase: { source: "audioHigh", depth: 0.3 },
+      echoDrift: { source: "audioMid", depth: 0.5 },
+      geometryStrength: { source: "audioLow", depth: 0.35 },
+    },
+    impulses: {
+      kick: {
+        ripple: { radius: 0.68, amplitude: 1.35, duration: 0.55 },
+        echoHoldDecay: 0.91,
+        echoHoldSeconds: 0.45,
+        driftBoost: 0.5,
+        chromaBoost: 0.22,
+        zoomPulse: 0.045,
+      },
+      low: {
+        zoomPulse: 0.04,
+        echoFloorDecay: 0.76,
+        echoHoldSeconds: 0.2,
+      },
+      mid: {
+        driftBoost: 0.3,
+      },
+      high: {
+        chromaBoost: 0.26,
+      },
     },
   },
 ]);
+
+export function getAudioPresetProfile(presetId) {
+  return (
+    AUDIO_PRESETS.find(({ value }) => value === presetId)?.impulses ?? null
+  );
+}
 
 // Preset selection is an explicit UI action, never a saved-run hydration action.
 export function applyAudioPreset(modelId, presetId, parameterKeys) {

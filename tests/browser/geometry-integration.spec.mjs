@@ -194,7 +194,7 @@ test("spiral shaders guard raw uniforms and preserve angular perception with gro
         geometryStrength: 0.5,
         resonance: {
           enabled: true,
-          latentFeedback: 0.3,
+          stateInertia: 0.3,
           perceptionDrift: 0.02,
         },
       });

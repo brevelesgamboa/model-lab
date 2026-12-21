@@ -14,14 +14,54 @@ import {
   PATTERNS,
   getPattern,
 } from "./neural-growth/patterns.js";
-import { AudioResponse, AUDIO_PRESETS } from "./neural-growth/audio-response.js";
+import {
+  AudioResponse,
+  AUDIO_PRESETS,
+  getAudioPresetProfile,
+} from "./neural-growth/audio-response.js";
 import {
   ResonanceConfig,
   RESONANCE_PRESETS,
 } from "./neural-growth/resonance-config.js";
+import { getPatternProfile } from "./neural-growth/pattern-profiles.js";
+import { evaluatePatternHints } from "./neural-growth/pattern-hints.js";
 import { VitalityWatchdog, RecoveryIntentMask, INTENT_SIZE, selectRecoverySeeds } from "./neural-growth/vitality-watchdog.js";
 
 const STILL_PAN = Object.freeze([0, 0]);
+const RESONANCE_SLIDER_KEYS = Object.freeze([
+  "stateInertia",
+  "phaseSwirl",
+  "angleWave",
+  "perceptionDrift",
+  "harmonicWarp",
+  "coherentNoise",
+]);
+const LEGACY_RESONANCE_KEY_MAP = Object.freeze({
+  resonanceDrift: "perceptionDrift",
+  resonanceNoise: "coherentNoise",
+  resonanceWarp: "harmonicWarp",
+  resonanceFeedback: "stateInertia",
+  latentMomentum: "stateInertia",
+});
+const LEGACY_RESONANCE_MODE_MAP = Object.freeze({
+  subtle: "breathing",
+  full: "harmonic_pulse",
+});
+const VALID_RESONANCE_MODES = Object.freeze([
+  "off",
+  "breathing",
+  "liquid_drift",
+  "harmonic_pulse",
+  "bio_storm",
+  "crystalline",
+  "custom",
+]);
+const GATED_LEGACY_KEYS = Object.freeze([
+  "resonanceDrift",
+  "resonanceFeedback",
+  "resonanceNoise",
+  "resonanceWarp",
+]);
 const GEOMETRY_KEYS = ["coordinateTransform", "rotation", "twist", "geometryStrength",
   "geometryCenterX", "geometryCenterY", "geometrySoftness", "foldCount", "topology"];
 const geometryValues = (parameters = {}) => Object.fromEntries(GEOMETRY_KEYS.map((key) => [key, parameters[key] ?? null]));
@@ -116,6 +156,16 @@ export class NeuralGrowthModel {
     this._debugSporeAction = { status: "idle" };
     this._palettePhaseAccumulator = 0.0;
     this._lastPaletteTime = null;
+    this._echoHoldDecay = 0.0;
+    this._echoHoldRemaining = 0.0;
+    this._echoDriftBoost = 0.0;
+    this._echoChromaBoost = 0.0;
+    this._zoomPulse = 0.0;
+    this._lastEchoTime = null;
+    this._lastAudioFrameTime = null;
+    this._lastAudioPreset = "off";
+    this._lastAudioBeat = null;
+    this._audioEffectEvents = [];
     this._capabilities = capabilities;
     this._parameters = sanitizeParameters(this);
     this.lastError = null;
@@ -239,42 +289,47 @@ export class NeuralGrowthModel {
           label: `${pack} · ${name}`,
         })),
         help: "Changing pattern loads its checkpoint and restarts once. Failed loads retain the current field; use Restart to retry.",
-        getGuidance: (value) => {
+        getGuidance: (value, allParams) => {
           const pattern = allPatterns.find((entry) => entry.id === value);
           if (!pattern) return null;
+          const profile = getPatternProfile(value);
+          const traitLine = evaluatePatternHints(
+            profile,
+            allParams ?? this._parameters,
+          ).pattern;
           const category = pattern.category;
           if (category === "custom") {
             return {
               compute: "balanced",
               tag: "custom nca",
-              text: "User-trained or imported Texture NCA checkpoint.",
+              text: `User-trained or imported Texture NCA checkpoint. ${traitLine}`,
             };
           }
           if (category === "inception") {
             return {
               compute: "balanced",
               tag: "inception",
-              text: "Deep feature activation. Excels with cellular Voronoi, kaleidoscopic petals, and subtle resonance.",
+              text: `Deep feature activation. Excels with cellular Voronoi, kaleidoscopic petals, and subtle resonance. ${traitLine}`,
             };
           }
           if (category === "organic") {
             return {
               compute: "balanced",
               tag: "organic",
-              text: "Quantization-trained organic structure. High self-repair stability under vortex and hyperbolic fields.",
+              text: `Quantization-trained organic structure. High self-repair stability under vortex and hyperbolic fields. ${traitLine}`,
             };
           }
           if (category === "texture") {
             return {
               compute: "balanced",
               tag: "vgg texture",
-              text: "Pretrained VGG Gram texture. Responds smoothly to Voronoi islands, wave ribbons, and spiral geometry.",
+              text: `Pretrained VGG Gram texture. Responds smoothly to Voronoi islands, wave ribbons, and spiral geometry. ${traitLine}`,
             };
           }
           return {
             compute: "neutral",
             tag: "experimental",
-            text: "Experimental checkpoint. Ideal for exploring perturbation resilience and boundary shear dynamics.",
+            text: `Experimental checkpoint. Ideal for exploring perturbation resilience and boundary shear dynamics. ${traitLine}`,
           };
         },
       },
@@ -843,107 +898,163 @@ export class NeuralGrowthModel {
         options: [
           {
             value: "off",
-            label: "Off · Baseline",
+            label: "Off · Clean",
             compute: "neutral",
-            tag: "baseline",
-            guidance: "Standard inference loop without perturbation.",
+            tag: "clean",
+            guidance: "Standard inference loop with zero dithering or temporal perturbation.",
           },
           {
-            value: "subtle",
-            label: "Subtle · Organic Drift",
+            value: "breathing",
+            label: "Breathing · Slow Pulse",
             compute: "balanced",
-            tag: "drift",
-            guidance: "Gentle phase drift, light cell-state memory, and micro-noise to breathe organic life into patterns.",
+            tag: "breathing",
+            guidance: "Gentle inertia, hidden-pair swirl, and subtle wave motion for calm living pulses.",
           },
           {
-            value: "full",
-            label: "Full · Dynamic Resonance",
+            value: "liquid_drift",
+            label: "Liquid Drift · Currents",
+            compute: "balanced",
+            tag: "liquid",
+            guidance: "Strong seamless orientation waves and soft coherent drift currents across the torus.",
+          },
+          {
+            value: "harmonic_pulse",
+            label: "Harmonic Pulse · Fold",
             compute: "moderate",
-            tag: "resonance",
-            guidance: "Dynamic phase drift, rich temporal momentum, harmonic activation warping, and bounded mutation.",
+            tag: "harmonic",
+            guidance: "Hidden-layer sine folding with paired phase swirl for sculpted rhythmic harmonics.",
+          },
+          {
+            value: "bio_storm",
+            label: "Bio-Storm · Turbulent",
+            compute: "moderate",
+            tag: "storm",
+            guidance: "High-energy orientation waves, brisk swirl, warp, and scrolling coherent turbulence.",
+          },
+          {
+            value: "crystalline",
+            label: "Crystalline · Facets",
+            compute: "moderate",
+            tag: "crystal",
+            guidance: "High inertia, reverse phase swirl, and deep harmonic folding for slow faceted locking.",
           },
           {
             value: "custom",
             label: "Custom · User Defined",
             compute: "moderate",
             tag: "custom",
-            guidance: "User-defined dynamic drift, cell-state feedback, noise, and warp parameters.",
+            guidance: "User-defined temporal inertia, swirl, wave, drift, warp, and noise values.",
           },
         ],
-        help: "Non-linear resonance and perturbation modes modulating perception, cell-state feedback, noise, and activation warping.",
+        help: "Temporal simulation presets. Changes only simulation sliders—leaves Echo, Geometry, and Palette untouched.",
+        getGuidance: (value, allParams) => {
+          const params = allParams ?? this._parameters;
+          const profile = getPatternProfile(params?.pattern);
+          const hint = evaluatePatternHints(profile, {
+            ...params,
+            resonanceMode: value,
+          }).temporal;
+          const opt = [
+            { value: "off", compute: "neutral", tag: "clean", guidance: "Standard inference loop with zero dithering or temporal perturbation." },
+            { value: "breathing", compute: "balanced", tag: "breathing", guidance: "Gentle inertia, hidden-pair swirl, and subtle wave motion for calm living pulses." },
+            { value: "liquid_drift", compute: "balanced", tag: "liquid", guidance: "Strong seamless orientation waves and soft coherent drift currents across the torus." },
+            { value: "harmonic_pulse", compute: "moderate", tag: "harmonic", guidance: "Hidden-layer sine folding with paired phase swirl for sculpted rhythmic harmonics." },
+            { value: "bio_storm", compute: "moderate", tag: "storm", guidance: "High-energy orientation waves, brisk swirl, warp, and scrolling coherent turbulence." },
+            { value: "crystalline", compute: "moderate", tag: "crystal", guidance: "High inertia, reverse phase swirl, and deep harmonic folding for slow faceted locking." },
+            { value: "custom", compute: "moderate", tag: "custom", guidance: "User-defined temporal inertia, swirl, wave, drift, warp, and noise values." },
+          ].find((entry) => entry.value === value);
+          if (!opt) return hint;
+          if (!hint) {
+            return { compute: opt.compute, tag: opt.tag, text: opt.guidance };
+          }
+          return {
+            compute: hint.compute,
+            tag: hint.tag === "heads-up" ? `${opt.tag} · heads-up` : opt.tag,
+            text: `${opt.guidance} ${hint.text}`,
+          };
+        },
       },
       {
-        key: "resonanceDrift",
-        label: "PERCEPTION DRIFT",
-        type: "range",
-        min: -0.2,
-        max: 0.2,
-        step: 0.005,
-        default: 0.0,
-        help: "Dynamic angular drift rate injected into perception filter kernels across spatial gradients.",
-      },
-      {
-        key: "resonanceFeedback",
-        label: "STATE FEEDBACK",
+        key: "stateInertia",
+        label: "STATE INERTIA",
         type: "range",
         min: 0.0,
         max: 0.95,
         step: 0.01,
         default: 0.0,
-        help: "Temporal momentum and blending weight applied to non-RGB hidden channels (channels 4-11).",
-      },
-      {
-        key: "resonanceNoise",
-        label: "STOCHASTIC NOISE",
-        type: "range",
-        min: 0.0,
-        max: 0.5,
-        step: 0.005,
-        default: 0.0,
-        help: "Bounded pseudo-random perturbation strength targeted strictly at hidden channels to test resilience.",
-      },
-      {
-        key: "resonanceWarp",
-        label: "ACTIVATION WARP",
-        type: "range",
-        min: 0.0,
-        max: 1.0,
-        step: 0.02,
-        default: 0.0,
-        help: "Periodic harmonic sine blend in update activations to alter symmetry and palette convergence.",
-      },
-      {
-        key: "latentMomentum",
-        label: "STATE MOMENTUM",
-        type: "range",
-        min: 0.0,
-        max: 0.9,
-        step: 0.05,
-        default: 0.0,
-        modulation: false,
-        help: "Temporal inertia and viscous damping on hidden channels 4..11.",
+        help: "Consolidated damping on hidden channels 4–11. Uses stochastic RGBA8 dithering while active so small values move smoothly.",
         getGuidance: (value) => {
           const m = Number(value) || 0;
           if (m <= 0.001) {
             return {
               compute: "neutral",
               tag: "instant",
-              text: "Zero state inertia. Instantaneous discrete cellular transitions.",
+              text: "Zero inertia. Hidden channels apply each update directly.",
             };
           }
           if (m <= 0.4) {
             return {
               compute: "balanced",
               tag: "moderate",
-              text: "Fluid cell-state momentum. Imparts trailing temporal persistence and stabilizes motifs.",
+              text: "Smooth hidden-state damping that steadies evolving motifs.",
             };
           }
           return {
             compute: "gentle",
             tag: "heavy",
-            text: "Heavy viscous inertia. Hidden channels resist rapid changes, producing persistent fluid waves.",
+            text: "Heavy viscous damping. Hidden channels shift slowly into persistent waves.",
           };
         },
+      },
+      {
+        key: "phaseSwirl",
+        label: "PHASE SWIRL",
+        type: "range",
+        min: -0.12,
+        max: 0.12,
+        step: 0.005,
+        default: 0.0,
+        help: "Rotates hidden channel pairs (4,5), (6,7), (8,9), (10,11) each update for continuous oscillation and traveling waves.",
+      },
+      {
+        key: "angleWave",
+        label: "ANGLE WAVE",
+        type: "range",
+        min: 0.0,
+        max: 1.2,
+        step: 0.02,
+        default: 0.0,
+        help: "Seamless toroidal orientation wave added to local perception angles (mirrored in field advection echoes).",
+      },
+      {
+        key: "perceptionDrift",
+        label: "PERCEPTION DRIFT",
+        type: "range",
+        min: -0.2,
+        max: 0.2,
+        step: 0.005,
+        default: 0.0,
+        help: "Global angular drift rate accumulated per simulation step (smooth under modulation).",
+      },
+      {
+        key: "harmonicWarp",
+        label: "HARMONIC WARP",
+        type: "range",
+        min: 0.0,
+        max: 1.0,
+        step: 0.02,
+        default: 0.0,
+        help: "Hidden-layer sine folding whose frequency ramps automatically from 1.5 to 2π without warping final RGB deltas.",
+      },
+      {
+        key: "coherentNoise",
+        label: "COHERENT NOISE",
+        type: "range",
+        min: 0.0,
+        max: 0.35,
+        step: 0.005,
+        default: 0.0,
+        help: "Zero-mean, 2-octave toroidal scrolling value noise injected strictly into hidden channels 4–11.",
       },
       {
         key: "audioPreset",
@@ -951,7 +1062,14 @@ export class NeuralGrowthModel {
         type: "select",
         default: "off",
         options: AUDIO_PRESETS.map(({ value, label }) => ({ value, label })),
-        help: "Routes Kick (audioBeat) to visual echo and palette targets without changing base values, LFOs, or your own routes. Off removes only preset-owned routes.",
+        help: "Routes audio bands and display-only kick/band impulses (ripples, lingering echo trails, drift, chroma, zoom breath) without mutating cell state, base values, LFOs, or your own routes. Off removes only preset-owned routes.",
+        getGuidance: (value, allParams) => {
+          const params = allParams ?? this._parameters;
+          return evaluatePatternHints(getPatternProfile(params?.pattern), {
+            ...params,
+            audioPreset: value,
+          }).audio;
+        },
       },
       {
         key: "automaticRecovery", label: "Automatic recovery", type: "toggle", default: false,
@@ -1161,6 +1279,28 @@ export class NeuralGrowthModel {
           },
         ],
         help: "Display color mapping and cosine spectrum projection. Does not alter underlying cell state or update rules.",
+        getGuidance: (value, allParams) => {
+          const params = allParams ?? this._parameters;
+          const opt = [
+            { value: "native", compute: "neutral", tag: "original", guidance: "Learned checkpoint colors. Phase drift smoothly rotates hue wheel." },
+            { value: "spectral", compute: "balanced", tag: "rainbow", guidance: "Balanced full-spectrum prism. Phase drift flows through all rainbow hues." },
+            { value: "thermal", compute: "balanced", tag: "inferno", guidance: "High-contrast heat gradient from deep violet through flame amber to white." },
+            { value: "neon", compute: "balanced", tag: "synthwave", guidance: "Vibrant retro-futurist glow through cyan, magenta, and electric violet." },
+            { value: "ocean", compute: "balanced", tag: "deep sea", guidance: "Abyssal marine depth through midnight blue, aqua, and emerald bioluminescence." },
+            { value: "verdant", compute: "balanced", tag: "botanical", guidance: "Organic botanical flora through deep moss, jade, and golden pollen." },
+          ].find((entry) => entry.value === value);
+          const hint = evaluatePatternHints(getPatternProfile(params?.pattern), {
+            ...params,
+            palette: value,
+          }).display;
+          if (!opt) return hint;
+          if (!hint) return { compute: opt.compute, tag: opt.tag, text: opt.guidance };
+          return {
+            compute: hint.compute,
+            tag: `${opt.tag} · heads-up`,
+            text: `${opt.guidance} ${hint.text}`,
+          };
+        },
       },
       {
         key: "palettePhase",
@@ -1172,7 +1312,7 @@ export class NeuralGrowthModel {
         default: 0,
         wrap: true,
         format: "degrees",
-        help: "Manual phase offset in degrees across the color spectrum. Modulate via LFO or audio beat.",
+        help: "Manual phase offset in degrees across the color spectrum. Applies in Phenotype view; hue shift on Native RGB is subtle on low-saturation colors. Modulate via LFO or audio beat.",
         getGuidance: (value) => {
           const v = Math.round(Number(value) || 0) % 360;
           if (v === 0) {
@@ -1536,6 +1676,10 @@ export class NeuralGrowthModel {
       !this._disposed &&
       ((this._clockRunning && Number(parameters.growthSpeed) > 0) ||
         this.hasActiveRipples ||
+        this._echoHoldDecay > 0.005 ||
+        this._echoDriftBoost > 0.005 ||
+        this._echoChromaBoost > 0.005 ||
+        this._zoomPulse > 0.002 ||
         Math.abs(Number(parameters?.paletteCycleSpeed || 0)) > 0.001 ||
         Number(parameters?.echoDecay || 0) > 0.01)
     );
@@ -1573,7 +1717,7 @@ export class NeuralGrowthModel {
     return this._pending || Promise.resolve();
   }
 
-  parameterDefaultsForChange(key, value) {
+  parameterDefaultsForChange(key, value, parameters = this._parameters) {
     if (key === "pattern") {
       const startup = this._getPattern(value).startup;
       if (!startup) return null;
@@ -1599,42 +1743,61 @@ export class NeuralGrowthModel {
       const preset = RESONANCE_PRESETS[value];
       if (preset && value !== "custom") {
         return {
-          resonanceDrift: preset.perceptionDrift ?? 0.0,
-          resonanceFeedback: preset.latentFeedback ?? 0.0,
-          resonanceNoise: preset.noiseStrength ?? 0.0,
-          resonanceWarp: preset.activationWarp ?? 0.0,
+          stateInertia: preset.stateInertia ?? 0.0,
+          phaseSwirl: preset.phaseSwirl ?? 0.0,
+          angleWave: preset.angleWave ?? 0.0,
+          perceptionDrift: preset.perceptionDrift ?? 0.0,
+          harmonicWarp: preset.harmonicWarp ?? 0.0,
+          coherentNoise: preset.coherentNoise ?? 0.0,
         };
       }
+    }
+    if (RESONANCE_SLIDER_KEYS.includes(key)) {
+      const mode = parameters?.resonanceMode ?? this._parameters?.resonanceMode ?? "off";
+      const numeric = Number(value);
+      const previous = Number(parameters?.[key] ?? this._parameters?.[key]);
+      const shouldFlip =
+        mode === "off"
+          ? Number.isFinite(numeric) && Math.abs(numeric) > 1e-6
+          : mode !== "custom" && Number.isFinite(numeric) && numeric !== previous;
+      if (shouldFlip) return { resonanceMode: "custom" };
     }
     return null;
   }
 
-  _getResonanceConfig() {
-    const mode = this._parameters?.resonanceMode || "off";
-    if (mode === "off") {
+  _getResonanceConfig(parameters = this._parameters) {
+    const mode = parameters?.resonanceMode || "off";
+    const preset = RESONANCE_PRESETS[mode];
+    const read = (key) => {
+      const raw = parameters?.[key] !== undefined
+        ? Number(parameters[key])
+        : (preset?.[key] ?? 0.0);
+      return Number.isFinite(raw) ? raw : 0.0;
+    };
+    const stateInertia = read("stateInertia");
+    const phaseSwirl = read("phaseSwirl");
+    const angleWave = read("angleWave");
+    const perceptionDrift = read("perceptionDrift");
+    const harmonicWarp = read("harmonicWarp");
+    const coherentNoise = read("coherentNoise");
+    if (
+      stateInertia <= 1e-6 &&
+      Math.abs(phaseSwirl) <= 1e-6 &&
+      angleWave <= 1e-6 &&
+      Math.abs(perceptionDrift) <= 1e-6 &&
+      harmonicWarp <= 1e-6 &&
+      coherentNoise <= 1e-6
+    ) {
       return new ResonanceConfig({ enabled: false });
     }
-    const preset = RESONANCE_PRESETS[mode];
-    const drift = this._parameters?.resonanceDrift !== undefined
-      ? Number(this._parameters.resonanceDrift)
-      : (preset?.perceptionDrift ?? 0.0);
-    const feedback = this._parameters?.resonanceFeedback !== undefined
-      ? Number(this._parameters.resonanceFeedback)
-      : (preset?.latentFeedback ?? 0.0);
-    const noise = this._parameters?.resonanceNoise !== undefined
-      ? Number(this._parameters.resonanceNoise)
-      : (preset?.noiseStrength ?? 0.0);
-    const warp = this._parameters?.resonanceWarp !== undefined
-      ? Number(this._parameters.resonanceWarp)
-      : (preset?.activationWarp ?? 0.0);
-
     return new ResonanceConfig({
       enabled: true,
-      perceptionDrift: drift,
-      latentFeedback: feedback,
-      latentDecay: preset?.latentDecay ?? 0.98,
-      noiseStrength: noise,
-      activationWarp: warp,
+      stateInertia,
+      phaseSwirl,
+      angleWave,
+      perceptionDrift,
+      harmonicWarp,
+      coherentNoise,
     });
   }
 
@@ -1661,6 +1824,102 @@ export class NeuralGrowthModel {
       !AUDIO_PRESETS.some(({ value }) => value === next.audioPreset)
     ) {
       delete next.audioPreset;
+    }
+    if (Object.hasOwn(LEGACY_RESONANCE_MODE_MAP, next.resonanceMode)) {
+      next.resonanceMode = LEGACY_RESONANCE_MODE_MAP[next.resonanceMode];
+    }
+    const modeIsOff = next.resonanceMode === "off";
+    const hasLegacyMomentum = Object.hasOwn(next, "latentMomentum");
+    const legacyMomentumNum = hasLegacyMomentum ? Number(next.latentMomentum) : 0;
+    const preserveMomentum =
+      modeIsOff && Number.isFinite(legacyMomentumNum) && Math.abs(legacyMomentumNum) > 1e-6;
+
+    if (modeIsOff) {
+      for (const key of GATED_LEGACY_KEYS) {
+        if (Object.hasOwn(next, key)) delete next[key];
+      }
+      if (preserveMomentum) {
+        next.stateInertia = Math.max(0.0, Math.min(0.95, legacyMomentumNum));
+        next.resonanceMode = "custom";
+      } else {
+        for (const key of RESONANCE_SLIDER_KEYS) {
+          if (Object.hasOwn(next, key) && Number(next[key]) !== 0) {
+            next[key] = 0;
+          }
+        }
+      }
+    } else {
+      for (const [legacyKey, targetKey] of [
+        ["resonanceDrift", "perceptionDrift"],
+        ["resonanceNoise", "coherentNoise"],
+        ["resonanceWarp", "harmonicWarp"],
+      ]) {
+        if (Object.hasOwn(next, legacyKey) && !Object.hasOwn(next, targetKey)) {
+          next[targetKey] = next[legacyKey];
+        }
+      }
+      if (
+        !Object.hasOwn(next, "stateInertia") &&
+        (Object.hasOwn(next, "resonanceFeedback") || hasLegacyMomentum)
+      ) {
+        const fb = Number(next.resonanceFeedback);
+        const mom = Number(next.latentMomentum);
+        next.stateInertia = Math.max(
+          Number.isFinite(fb) ? fb : 0,
+          Number.isFinite(mom) ? mom : 0,
+        );
+      }
+    }
+    for (const legacyKey of Object.keys(LEGACY_RESONANCE_KEY_MAP)) {
+      delete next[legacyKey];
+    }
+    return next;
+  }
+
+  migrateAudioRoutes(matrix) {
+    if (!matrix || typeof matrix !== "object") return matrix;
+    const next = { ...matrix };
+    const explicit = new Set(Object.keys(matrix));
+    for (const [legacyKey, targetKey] of Object.entries(LEGACY_RESONANCE_KEY_MAP)) {
+      if (!Object.hasOwn(next, legacyKey)) continue;
+      const incoming = next[legacyKey];
+      delete next[legacyKey];
+      if (explicit.has(targetKey)) continue;
+      const incomingActive = Boolean(incoming?.source && incoming.source !== "none");
+      const currentActive = Boolean(
+        next[targetKey]?.source && next[targetKey].source !== "none",
+      );
+      if (!Object.hasOwn(next, targetKey)) {
+        next[targetKey] = incoming;
+      } else if (
+        targetKey === "stateInertia" &&
+        incomingActive &&
+        (legacyKey === "resonanceFeedback" || !currentActive)
+      ) {
+        next[targetKey] = incoming;
+      }
+    }
+    return next;
+  }
+
+  migrateLfoRoutes(modulation) {
+    if (!modulation || typeof modulation !== "object") return modulation;
+    const next = { ...modulation };
+    const explicit = new Set(Object.keys(modulation));
+    for (const [legacyKey, targetKey] of Object.entries(LEGACY_RESONANCE_KEY_MAP)) {
+      if (!Object.hasOwn(next, legacyKey)) continue;
+      const incoming = next[legacyKey];
+      delete next[legacyKey];
+      if (explicit.has(targetKey)) continue;
+      if (!Object.hasOwn(next, targetKey)) {
+        next[targetKey] = incoming;
+      } else if (
+        targetKey === "stateInertia" &&
+        !next[targetKey]?.enabled &&
+        incoming?.enabled
+      ) {
+        next[targetKey] = incoming;
+      }
     }
     return next;
   }
@@ -1726,37 +1985,33 @@ export class NeuralGrowthModel {
       return "cartesian";
     }
     if (key === "resonanceMode") {
-      const valid = ["off", "subtle", "full", "custom"];
-      if (valid.includes(value)) return value;
+      const mapped = LEGACY_RESONANCE_MODE_MAP[value] ?? value;
+      if (VALID_RESONANCE_MODES.includes(mapped)) return mapped;
       return "off";
     }
-    if (key === "resonanceDrift") {
+    if (key === "stateInertia") {
       const num = Number(value);
-      if (Number.isFinite(num)) {
-        return Math.max(-0.2, Math.min(0.2, num));
-      }
-      return 0.0;
+      return Number.isFinite(num) ? Math.max(0.0, Math.min(0.95, num)) : 0.0;
     }
-    if (key === "resonanceFeedback") {
+    if (key === "phaseSwirl") {
       const num = Number(value);
-      if (Number.isFinite(num)) {
-        return Math.max(0.0, Math.min(0.95, num));
-      }
-      return 0.0;
+      return Number.isFinite(num) ? Math.max(-0.12, Math.min(0.12, num)) : 0.0;
     }
-    if (key === "resonanceNoise") {
+    if (key === "angleWave") {
       const num = Number(value);
-      if (Number.isFinite(num)) {
-        return Math.max(0.0, Math.min(0.5, num));
-      }
-      return 0.0;
+      return Number.isFinite(num) ? Math.max(0.0, Math.min(1.2, num)) : 0.0;
     }
-    if (key === "resonanceWarp") {
+    if (key === "perceptionDrift") {
       const num = Number(value);
-      if (Number.isFinite(num)) {
-        return Math.max(0.0, Math.min(1.0, num));
-      }
-      return 0.0;
+      return Number.isFinite(num) ? Math.max(-0.2, Math.min(0.2, num)) : 0.0;
+    }
+    if (key === "harmonicWarp") {
+      const num = Number(value);
+      return Number.isFinite(num) ? Math.max(0.0, Math.min(1.0, num)) : 0.0;
+    }
+    if (key === "coherentNoise") {
+      const num = Number(value);
+      return Number.isFinite(num) ? Math.max(0.0, Math.min(0.35, num)) : 0.0;
     }
     if (key === "geometryStrength") {
       const num = Number(value);
@@ -1836,13 +2091,6 @@ export class NeuralGrowthModel {
       }
       return 6;
     }
-    if (key === "latentMomentum") {
-      const num = Number(value);
-      if (Number.isFinite(num)) {
-        return Math.max(0.0, Math.min(0.9, num));
-      }
-      return 0.0;
-    }
     return value;
   }
 
@@ -1863,6 +2111,7 @@ export class NeuralGrowthModel {
       this.noteManualControlEdit();
     if (key === "automaticRecovery" && value !== true)
       this._cancelAutomaticRecovery();
+    const previousValue = this._parameters?.[key];
     if (this._parameters && key in this._parameters) {
       this._parameters[key] = value;
     }
@@ -1872,7 +2121,6 @@ export class NeuralGrowthModel {
       key === "echoMode" ||
       key === "echoStyle" ||
       key === "foldCount" ||
-      key === "latentMomentum" ||
       key === "palette" ||
       key === "palettePhase" ||
       key === "paletteCycleSpeed" ||
@@ -1890,28 +2138,22 @@ export class NeuralGrowthModel {
       key === "brushPattern" ||
       key === "patternScale" ||
       key === "resonanceMode" ||
-      key === "resonanceDrift" ||
-      key === "resonanceFeedback" ||
-      key === "resonanceNoise" ||
-      key === "resonanceWarp"
+      RESONANCE_SLIDER_KEYS.includes(key)
     ) {
       if (key === "resonanceMode") {
         const preset = RESONANCE_PRESETS[value];
-        if (preset && value !== "off" && value !== "custom") {
-          this._parameters.resonanceDrift = preset.perceptionDrift ?? 0.0;
-          this._parameters.resonanceFeedback = preset.latentFeedback ?? 0.0;
-          this._parameters.resonanceNoise = preset.noiseStrength ?? 0.0;
-          this._parameters.resonanceWarp = preset.activationWarp ?? 0.0;
+        if (preset && value !== "custom") {
+          for (const sliderKey of RESONANCE_SLIDER_KEYS) {
+            this._parameters[sliderKey] = preset[sliderKey] ?? 0.0;
+          }
         }
-      } else if (
-        key === "resonanceDrift" ||
-        key === "resonanceFeedback" ||
-        key === "resonanceNoise" ||
-        key === "resonanceWarp"
-      ) {
+      } else if (RESONANCE_SLIDER_KEYS.includes(key)) {
+        const mode = this._parameters.resonanceMode;
+        const numeric = Number(value);
         if (
-          this._parameters.resonanceMode !== "off" &&
-          this._parameters.resonanceMode !== "custom"
+          mode === "off"
+            ? Number.isFinite(numeric) && Math.abs(numeric) > 1e-6
+            : mode !== "custom" && Number.isFinite(numeric) && numeric !== Number(previousValue)
         ) {
           this._parameters.resonanceMode = "custom";
         }
@@ -2144,7 +2386,34 @@ export class NeuralGrowthModel {
           (r) => now - r.startTime < r.duration * 1000,
         );
       }
-      const effectiveZoom = parameters.zoom;
+      const effectiveZoom = Math.max(
+        1,
+        Math.min(8, (Number(parameters.zoom) || 1) * (1 + this._zoomPulse)),
+      );
+      const effectiveEchoDecay = Math.min(
+        0.98,
+        Math.max(Number(parameters.echoDecay) || 0, this._echoHoldDecay),
+      );
+      const effectiveEchoDrift = Math.max(
+        -1.0,
+        Math.min(1.0, (Number(parameters.echoDrift) || 0) + this._echoDriftBoost),
+      );
+      const effectiveEchoChroma = 0.05 + this._echoChromaBoost;
+      let echoDeltaSeconds;
+      if (effectiveEchoDecay > 0.001) {
+        if (this._lastEchoTime === null || !Number.isFinite(timeSeconds)) {
+          echoDeltaSeconds = 1 / 60;
+        } else {
+          echoDeltaSeconds = Math.max(
+            0,
+            Math.min(0.1, timeSeconds - this._lastEchoTime),
+          );
+        }
+        if (Number.isFinite(timeSeconds)) this._lastEchoTime = timeSeconds;
+      } else {
+        this._lastEchoTime = null;
+        echoDeltaSeconds = 1 / 60;
+      }
       this._runtime.draw(canvas, {
         rawStateView: this._rawStateView,
         palette: parameters.palette,
@@ -2155,8 +2424,10 @@ export class NeuralGrowthModel {
         showBarrier,
         ripples: this._activeRipples || [],
         channelView: parameters.channelView,
-        echoDecay: parameters.echoDecay,
-        echoDrift: parameters.echoDrift,
+        echoDecay: effectiveEchoDecay,
+        echoDrift: effectiveEchoDrift,
+        echoChroma: effectiveEchoChroma,
+        echoDeltaSeconds,
         echoMode: parameters.echoMode,
         echoStyle: parameters.echoStyle,
       });
@@ -2222,9 +2493,8 @@ export class NeuralGrowthModel {
       geometryCenterX: parameters.geometryCenterX,
       geometryCenterY: parameters.geometryCenterY,
       geometrySoftness: parameters.geometrySoftness,
-      resonance: this._getResonanceConfig(),
+      resonance: this._getResonanceConfig(parameters),
       foldCount: parameters.foldCount,
-      latentMomentum: parameters.latentMomentum,
       photoAnchor: parameters.photoAnchor,
       photoAnchorMode: parameters.photoAnchorMode,
     };
@@ -2500,6 +2770,7 @@ export class NeuralGrowthModel {
       (Number(this._parameters.palettePhase || 0) * Math.PI) / 180 +
       this._palettePhaseAccumulator;
     return (
+      (this._parameters.palette ?? "native") === "native" &&
       Math.abs(Math.sin(phase)) < 1e-5 &&
       Math.cos(phase) > 0 &&
       this._parameters.channelView === "phenotype"
@@ -2863,6 +3134,17 @@ export class NeuralGrowthModel {
     return { status: "admitted", count: admitted, attemptId };
   }
 
+  _resetAudioEffects() {
+    this._echoHoldDecay = 0.0;
+    this._echoHoldRemaining = 0.0;
+    this._echoDriftBoost = 0.0;
+    this._echoChromaBoost = 0.0;
+    this._zoomPulse = 0.0;
+    this._lastEchoTime = null;
+    this._lastAudioFrameTime = null;
+    this._lastAudioBeat = null;
+  }
+
   cancelAudio({all = false, reason = "cancelled"} = {}) {
     this._audioResponse.cancel(all ? "all" : "audio", reason);
     if (all)
@@ -2871,6 +3153,7 @@ export class NeuralGrowthModel {
         reason,
         performance.now(),
       );
+    this._resetAudioEffects();
     this._activeRipples =
       this._activeRipples?.filter((r) => !r.automatic) || [];
   }
@@ -2890,10 +3173,187 @@ export class NeuralGrowthModel {
     this._vitalityWatchdog.noteManualEdit(timestamp);
   }
 
-  onAudioFrame(_levels, _timestamp, _parameters, enabled = true) {
+  getAudioEffectDiagnostics() {
+    const activeAutoRipples =
+      this._activeRipples?.filter((r) => r.automatic).length || 0;
+    return {
+      preset: this._lastAudioPreset,
+      echoHoldDecay: this._echoHoldDecay,
+      echoHoldRemainingMs: Math.max(0, this._echoHoldRemaining * 1000),
+      echoDriftBoost: this._echoDriftBoost,
+      echoChromaBoost: this._echoChromaBoost,
+      zoomPulse: this._zoomPulse,
+      activeAutoRipples,
+      recentEffects: this._audioEffectEvents.map((event) => ({ ...event })),
+    };
+  }
+
+  onAudioFrame(levels, timestamp, parameters, enabled = true, lastBeat = null) {
     if (!this.ready || !this._clockRunning) {
       this.cancelAudio({ all: true, reason: "context-inactive" });
-    } else if (!enabled) this.cancelAudio();
+      return;
+    }
+    if (!enabled) {
+      this.cancelAudio();
+      return;
+    }
+    const now = Number.isFinite(Number(timestamp))
+      ? Number(timestamp)
+      : performance.now();
+    const dt =
+      this._lastAudioFrameTime === null
+        ? 0
+        : Math.max(0, Math.min(0.1, (now - this._lastAudioFrameTime) / 1000));
+    this._lastAudioFrameTime = now;
+
+    if (this._echoHoldRemaining > 0) {
+      this._echoHoldRemaining = Math.max(0, this._echoHoldRemaining - dt);
+    } else if (this._echoHoldDecay > 0) {
+      this._echoHoldDecay *= Math.exp(-dt / 0.12);
+      if (this._echoHoldDecay < 0.005) this._echoHoldDecay = 0;
+    }
+    if (this._echoDriftBoost > 0) {
+      this._echoDriftBoost *= Math.exp(-dt / 0.16);
+      if (this._echoDriftBoost < 0.002) this._echoDriftBoost = 0;
+    }
+    if (this._echoChromaBoost > 0) {
+      this._echoChromaBoost *= Math.exp(-dt / 0.14);
+      if (this._echoChromaBoost < 0.002) this._echoChromaBoost = 0;
+    }
+    if (this._zoomPulse > 0) {
+      this._zoomPulse *= Math.exp(-dt / 0.11);
+      if (this._zoomPulse < 0.001) this._zoomPulse = 0;
+    }
+
+    const resolvedParams =
+      typeof parameters === "function" ? parameters() : parameters;
+    const presetId =
+      resolvedParams?.audioPreset ?? this._parameters?.audioPreset ?? "off";
+    const generation = Number.isFinite(Number(levels?.generation))
+      ? Number(levels.generation)
+      : 0;
+    const beatId = Number.isFinite(Number(levels?.beatId))
+      ? Number(levels.beatId)
+      : null;
+
+    if (presetId !== this._lastAudioPreset) {
+      this._resetAudioEffects();
+      this._activeRipples =
+        this._activeRipples?.filter((r) => !r.automatic) || [];
+      this._lastAudioPreset = presetId;
+      this._lastAudioFrameTime = now;
+      this._lastAudioBeat = beatId === null ? null : { generation, beatId };
+    }
+
+    const profile = getAudioPresetProfile(presetId);
+    if (!profile) {
+      if (beatId !== null) this._lastAudioBeat = { generation, beatId };
+      return;
+    }
+
+    if (
+      !levels?.hasSignal ||
+      beatId === null ||
+      !this._lastAudioBeat ||
+      this._lastAudioBeat.generation !== generation
+    ) {
+      if (beatId !== null) this._lastAudioBeat = { generation, beatId };
+      return;
+    }
+
+    const clamp01 = (value) =>
+      Math.max(0, Math.min(1, Number.isFinite(Number(value)) ? Number(value) : 0));
+
+    if (beatId > this._lastAudioBeat.beatId) {
+      this._lastAudioBeat = { generation, beatId };
+      const onset = Number(levels.onsetTimestamp);
+      const fresh =
+        Number.isFinite(onset) && now - onset <= 250 && now - onset >= -50;
+      if (fresh && profile.kick) {
+        const rawStrength =
+          lastBeat?.beatId === beatId && Number.isFinite(Number(lastBeat.strength))
+            ? Number(lastBeat.strength)
+            : Math.max(Number(levels.beatStrength) || 0, Number(levels.kick) || 0);
+        const strength = clamp01(rawStrength) || 0.7;
+        const kick = profile.kick;
+        let rippleAccepted = false;
+        if (kick.ripple) {
+          const size = this.simulationSize;
+          const cx = (0.5 + 0.5 * (Number(resolvedParams?.geometryCenterX ?? this._parameters?.geometryCenterX) || 0)) * size;
+          const cy = (0.5 + 0.5 * (Number(resolvedParams?.geometryCenterY ?? this._parameters?.geometryCenterY) || 0)) * size;
+          rippleAccepted = this.triggerRipple(
+            cx,
+            cy,
+            size * kick.ripple.radius,
+            kick.ripple.amplitude * (0.65 + 0.35 * strength),
+            { automatic: true, duration: kick.ripple.duration },
+          );
+        }
+        if (kick.echoHoldDecay) {
+          this._echoHoldDecay = Math.max(this._echoHoldDecay, kick.echoHoldDecay);
+          this._echoHoldRemaining = Math.max(
+            this._echoHoldRemaining,
+            kick.echoHoldSeconds * (0.65 + 0.35 * strength),
+          );
+        }
+        if (kick.driftBoost) {
+          this._echoDriftBoost = Math.max(
+            this._echoDriftBoost,
+            kick.driftBoost * (0.6 + 0.4 * strength),
+          );
+        }
+        if (kick.chromaBoost) {
+          this._echoChromaBoost = Math.max(
+            this._echoChromaBoost,
+            kick.chromaBoost * (0.6 + 0.4 * strength),
+          );
+        }
+        if (kick.zoomPulse) {
+          this._zoomPulse = Math.max(
+            this._zoomPulse,
+            kick.zoomPulse * (0.5 + 0.5 * strength),
+          );
+        }
+        this._audioEffectEvents.push({
+          beatId,
+          timestamp: now,
+          preset: presetId,
+          strength,
+          rippleAccepted,
+          echoHoldDecay: this._echoHoldDecay,
+        });
+        if (this._audioEffectEvents.length > 12) this._audioEffectEvents.shift();
+      }
+    }
+
+    for (const band of ["low", "mid", "high"]) {
+      const cfg = profile[band];
+      if (!cfg) continue;
+      const level = clamp01(levels[band]);
+      if (level <= 0.01) continue;
+      if (cfg.zoomPulse) {
+        this._zoomPulse = Math.max(this._zoomPulse, cfg.zoomPulse * level);
+      }
+      if (cfg.driftBoost) {
+        this._echoDriftBoost = Math.max(
+          this._echoDriftBoost,
+          cfg.driftBoost * level,
+        );
+      }
+      if (cfg.chromaBoost) {
+        this._echoChromaBoost = Math.max(
+          this._echoChromaBoost,
+          cfg.chromaBoost * level,
+        );
+      }
+      if (cfg.echoFloorDecay && level > 0.12) {
+        this._echoHoldDecay = Math.max(this._echoHoldDecay, cfg.echoFloorDecay);
+        this._echoHoldRemaining = Math.max(
+          this._echoHoldRemaining,
+          cfg.echoHoldSeconds ?? 0.2,
+        );
+      }
+    }
   }
 
   triggerRipple(
@@ -2901,7 +3361,7 @@ export class NeuralGrowthModel {
     y,
     customRadius = null,
     maxAmplitude = null,
-    { automatic = false } = {},
+    { automatic = false, duration = 0.55 } = {},
   ) {
     if (!this.ready) return false;
     const size = this.simulationSize;
@@ -2932,6 +3392,9 @@ export class NeuralGrowthModel {
       if (automatic && audioIndex < 0) return false;
       this._activeRipples.splice(audioIndex >= 0 ? audioIndex : 0, 1);
     }
+    const safeDuration = Number.isFinite(Number(duration))
+      ? Math.max(0.15, Math.min(2.0, Number(duration)))
+      : 0.55;
     this._activeRipples.push({
       x: coordinate(x),
       y: coordinate(y),
@@ -2939,7 +3402,7 @@ export class NeuralGrowthModel {
       amplitude,
       automatic,
       startTime: performance.now(),
-      duration: 0.55,
+      duration: safeDuration,
     });
     return true;
   }

@@ -650,87 +650,8 @@
                   </button>
                 </div>
               </aside>
+              <div class="output-column">
               <section id="output-panel" class="panel output-panel">
-                <details id="growth-vitality-diagnostics" class="growth-vitality-hud" hidden>
-                  <summary>Vitality diagnostics <kbd>D</kbd></summary>
-                  <div class="growth-vitality-hud__body">
-                    <p data-vitality-field="state">Waiting for telemetry</p>
-                    <dl>
-                      <dt>Diagnosis</dt><dd data-vitality-field="diagnosis"></dd>
-                      <dt>Primary blocker</dt><dd data-vitality-field="primary"></dd>
-                      <dt>All blockers</dt><dd data-vitality-field="countdowns"></dd>
-                      <dt>Probe age</dt><dd data-vitality-field="age"></dd>
-                      <dt>Probe timestamp</dt><dd data-vitality-field="probe"></dd>
-                      <dt>RGB contrast / energy / delta</dt><dd data-vitality-field="rgb"></dd>
-                      <dt>Native contrast / brightness / delta</dt><dd data-vitality-field="native"></dd>
-                      <dt>RGB clipping / native black / white</dt><dd data-vitality-field="rgb-clipping"></dd>
-                      <dt>Hidden energy / delta</dt><dd data-vitality-field="hidden"></dd>
-                      <dt>Clipping / eligible coverage</dt><dd data-vitality-field="coverage"></dd>
-                      <dt>Baseline</dt><dd data-vitality-field="baseline"></dd>
-                      <dt>Recovery</dt><dd data-vitality-field="recovery"></dd>
-                      <dt>Recovery outcomes</dt><dd data-vitality-field="outcomes"></dd>
-                      <dt>Observation window</dt><dd data-vitality-field="observation"></dd>
-                      <dt>Envelope dose</dt><dd data-vitality-field="dose"></dd>
-                      <dt>Remaining envelope estimate</dt><dd data-vitality-field="remaining-dose"></dd>
-                      <dt>Spore lifetime</dt><dd data-vitality-field="lifetime"></dd>
-                      <dt>Last cancellation</dt><dd data-vitality-field="cancellation"></dd>
-                    </dl>
-                    <div class="growth-vitality-hud__actions">
-                      <button type="button" class="mini-button" data-vitality-force>Force Probe</button>
-                      <button type="button" class="mini-button" data-vitality-spore>Test Spore</button>
-                      <label><input type="checkbox" data-vitality-raw />Raw State View</label>
-                    </div>
-                    <p>Raw atlas: channels 0–3 / 4–7 / 8–11, left to right. Encoded bytes; 127 is neutral. Exports use the normal view.</p>
-                    <p>Test Spore requires a running clock and a fresh probe. It bypasses recovery opt-in and baseline learning only. Recovery uses a checkpoint seed envelope over simulation updates. Application counts track meaningful dispatch; outcomes require sustained contrast after delivery.</p>
-                    <details><summary>Baseline reference &amp; provenance</summary><pre data-vitality-field="reference"></pre></details>
-                    <details><summary>Spore locations &amp; actions</summary><pre data-vitality-field="spores"></pre><pre data-vitality-field="actions"></pre></details>
-                    <details><summary>Geometry: base / modulated / applied</summary><pre data-vitality-field="geometry"></pre></details>
-                    <details><summary>Display vs. raw · upstream NaN/Inf unavailable</summary><pre data-vitality-field="display"></pre></details>
-                    <details class="growth-audio-debug" data-vitality-audio>
-                      <summary>Audio Test</summary>
-                      <div class="growth-audio-debug__body">
-                        <p data-audio-debug-status>Off · monitor muted by default</p>
-                        <div class="growth-audio-debug__controls">
-                          <label>
-                            <span>Signal</span>
-                            <select data-audio-debug-preset>
-                              <option value="kick-pulse">Kick Pulse</option>
-                              <option value="full-kit">Full Kit Groove</option>
-                              <option value="low-70">Low 70 Hz</option>
-                              <option value="mid-600">Mid 600 Hz</option>
-                              <option value="high-6k">High 6 kHz</option>
-                              <option value="sustained-drone">Sustained Drone</option>
-                              <option value="silence-burst">Silence + Burst</option>
-                            </select>
-                          </label>
-                          <button type="button" class="mini-button" data-audio-debug-toggle>Start Synth</button>
-                        </div>
-                        <div class="growth-audio-debug__controls">
-                          <label class="growth-audio-debug__bpm">
-                            <span>BPM</span>
-                            <input type="range" min="60" max="180" step="1" value="120" data-audio-debug-bpm />
-                            <output data-audio-debug-bpm-out>120 BPM</output>
-                          </label>
-                          <label><input type="checkbox" data-audio-debug-monitor />Monitor speaker</label>
-                        </div>
-                        <div class="growth-audio-debug__controls">
-                          <button type="button" class="mini-button" data-audio-debug-hit="kick">Hit Kick</button>
-                          <button type="button" class="mini-button" data-audio-debug-hit="snare">Hit Snare</button>
-                          <button type="button" class="mini-button" data-audio-debug-hit="hat">Hit Hat</button>
-                        </div>
-                        <dl class="growth-audio-debug__telemetry">
-                          <dt>Source</dt><dd data-audio-debug-field="source">off · idle</dd>
-                          <dt>Low</dt><dd data-audio-debug-field="low">0.000</dd>
-                          <dt>Mid</dt><dd data-audio-debug-field="mid">0.000</dd>
-                          <dt>High</dt><dd data-audio-debug-field="high">0.000</dd>
-                          <dt>Kick</dt><dd data-audio-debug-field="kick">0.000</dd>
-                          <dt>Beat ID</dt><dd data-audio-debug-field="beatId">0</dd>
-                          <dt>Beat Strength</dt><dd data-audio-debug-field="beatStrength">0.000</dd>
-                        </dl>
-                      </div>
-                    </details>
-                  </div>
-                </details>
                 <div class="output-stage">
                   <div class="output-frame">
                     <canvas
@@ -787,6 +708,7 @@
                     READY
                   </div>
                   <div class="output-actions">
+                    <button id="open-growth-debug" class="text-button" type="button" aria-controls="growth-audio-debug" hidden>DEBUG</button>
                     <button
                       id="toggle-animation"
                       class="text-button"
@@ -819,6 +741,152 @@
                   </div>
                 </div>
               </section>
+                <section id="growth-debug-dock" class="growth-debug-dock" aria-label="Neural Growth debug tools" hidden>
+                  <div class="growth-debug-dock__heading">
+                    <div><h2>Neural Growth Debug</h2><p>Inspect sound, routing, and growth below the canvas.</p></div>
+                    <button id="toggle-growth-diagnostics" class="mini-button" type="button" aria-controls="growth-vitality-diagnostics" aria-expanded="false">Growth diagnostics (D)</button>
+                  </div>
+                  <details id="growth-audio-debug" class="growth-audio-debug">
+                    <summary>Audio debug</summary>
+                    <div class="audio-debug-body">
+                      <p data-audio-debug-diagnosis role="status">No audio input. Start a test signal, or connect audio from the footer.</p>
+                      <div class="audio-debug-actions">
+                        <button class="mini-button" type="button" data-audio-debug-freeze aria-pressed="false">Freeze view</button>
+                        <button class="mini-button" type="button" data-audio-debug-clear>Clear history</button>
+                        <button class="mini-button" type="button" data-audio-debug-export>Export report</button>
+                        <span data-audio-debug-field="samples">0 / 240 samples · live</span>
+                        <span data-audio-debug-report-status role="status"></span>
+                      </div>
+                      <p data-audio-debug-freeze-note hidden>Readouts and history are frozen. Analysis and the signal controls keep running.</p>
+                      <div class="audio-debug-grid">
+                        <section class="audio-debug-card" aria-label="Audio test signal">
+                          <h3>Test signal</h3>
+                          <p data-audio-debug-status>Test synth off · speaker monitor muted by default</p>
+                          <label class="audio-debug-control">Signal
+                            <select data-audio-debug-preset>
+                              <option value="silence">Digital Silence</option>
+                              <option value="kick-pulse">Kick Pulse</option>
+                              <option value="full-kit">Full Kit Groove</option>
+                              <option value="low-70">Low 70 Hz</option>
+                              <option value="mid-600">Mid 600 Hz</option>
+                              <option value="high-6k">High 6 kHz</option>
+                              <option value="sustained-drone">Sustained Drone</option>
+                              <option value="silence-burst">Silence + Burst</option>
+                            </select>
+                          </label>
+                          <div class="audio-debug-actions"><button type="button" class="mini-button" data-audio-debug-toggle aria-pressed="false">Start Synth</button><label><input type="checkbox" data-audio-debug-monitor />Monitor speaker</label></div>
+                          <label class="audio-debug-control">BPM<input type="range" min="60" max="180" step="1" value="120" data-audio-debug-bpm /><output data-audio-debug-bpm-out>120 BPM</output></label>
+                          <div class="audio-debug-actions">
+                            <button type="button" class="mini-button" data-audio-debug-hit="kick">Hit Kick</button>
+                            <button type="button" class="mini-button" data-audio-debug-hit="snare">Hit Snare</button>
+                            <button type="button" class="mini-button" data-audio-debug-hit="hat">Hit Hat</button>
+                          </div>
+                          <p>Starting the synth replaces the current audio input. Close Audio debug to stop the synth.</p>
+                        </section>
+                        <section class="audio-debug-card" aria-label="Audio input health">
+                          <h3>Input health</h3>
+                          <dl>
+                            <dt>Source</dt><dd data-audio-debug-field="source">off · idle</dd>
+                            <dt>Context</dt><dd data-audio-debug-field="context">not-created</dd>
+                            <dt>Sample rate</dt><dd data-audio-debug-field="sampleRate">—</dd>
+                            <dt>Sample age</dt><dd data-audio-debug-field="age">No sample</dd>
+                            <dt>RMS</dt><dd data-audio-debug-field="rms">—</dd>
+                            <dt>Peak</dt><dd data-audio-debug-field="peak">—</dd>
+                            <dt>Clipped samples</dt><dd data-audio-debug-field="clipping">—</dd>
+                            <dt>Signal gate</dt><dd data-audio-debug-field="gate">No sample</dd>
+                            <dt>Base / output latency</dt><dd data-audio-debug-field="latency">—</dd>
+                          </dl>
+                          <p>Latency values are browser estimates, not measured sound-to-picture delay.</p>
+                        </section>
+                        <section class="audio-debug-card" aria-label="Kick detector diagnostics">
+                          <h3>Kick detector</h3>
+                          <dl>
+                            <dt>Decision</dt><dd data-audio-debug-field="kickDecision">No sample</dd>
+                            <dt>Raw onset flux</dt><dd data-audio-debug-field="kickFlux">—</dd>
+                            <dt>Offset + gate</dt><dd data-audio-debug-field="kickThreshold">—</dd>
+                            <dt>Refractory time left</dt><dd data-audio-debug-field="refractory">—</dd>
+                            <dt>Beat ID</dt><dd data-audio-debug-field="beatId">0</dd>
+                            <dt>Beat strength</dt><dd data-audio-debug-field="beatStrength">0.000</dd>
+                          </dl>
+                          <label class="audio-debug-control">Analysis gain<input type="range" min="0.1" max="3" step="0.01" value="1" data-audio-setting="inputGain" /><output data-audio-setting-output="inputGain">1.00×</output></label>
+                          <label class="audio-debug-control">Onset offset<input type="range" min="0" max="0.25" step="0.005" value="0.06" data-audio-setting="kickOffset" /><output data-audio-setting-output="kickOffset">0.060</output></label>
+                          <label class="audio-debug-control">Onset gate<input type="range" min="0" max="0.2" step="0.005" value="0.04" data-audio-setting="kickGate" /><output data-audio-setting-output="kickGate">0.040</output></label>
+                          <p>Gain affects band envelopes. Kick detection uses the raw signal before gain.</p>
+                        </section>
+                      </div>
+                      <section class="audio-debug-card">
+                        <h3>Signal history</h3>
+                        <dl class="audio-debug-levels">
+                          <dt class="audio-debug-low">Low</dt><dd data-audio-debug-field="low">0.000</dd>
+                          <dt class="audio-debug-mid">Mid</dt><dd data-audio-debug-field="mid">0.000</dd>
+                          <dt class="audio-debug-high">High</dt><dd data-audio-debug-field="high">0.000</dd>
+                          <dt class="audio-debug-kick">Kick</dt><dd data-audio-debug-field="kick">0.000</dd>
+                        </dl>
+                        <canvas data-audio-debug-history width="900" height="130" role="img" aria-label="Last 24 seconds of Low, Mid, High and Kick envelopes"></canvas>
+                        <details><summary>Raw bands and normalization</summary><dl><dt>Raw Low / Mid / High</dt><dd data-audio-debug-field="raw">—</dd><dt>Band gains Low / Mid / High</dt><dd data-audio-debug-field="gains">—</dd></dl></details>
+                      </section>
+                      <section class="audio-debug-card">
+                        <h3>Audio → visual routes</h3>
+                        <p>Signal is live. LFO, audio delta, and rendered values describe the last matching rendered frame; a paused painting keeps its values.</p>
+                        <p>Last render: <span data-audio-debug-field="renderAge">—</span></p>
+                        <p data-audio-debug-no-routes>No audio routes assigned. Open a parameter’s Mod drawer to choose Kick, Low, Mid, or High.</p>
+                        <div class="audio-debug-table-scroll"><table><thead><tr><th>Parameter</th><th>Source</th><th>Signal</th><th>Base</th><th>After LFO</th><th>Audio Δ</th><th>Rendered</th><th>Status</th></tr></thead><tbody data-audio-debug-routes></tbody></table></div>
+                      </section>
+                      <section class="audio-debug-card">
+                        <h3>Display audio impulses</h3>
+                        <dl>
+                          <dt>Echo hold / time left</dt><dd data-audio-debug-field="fxEcho">off</dd>
+                          <dt>Drift / chroma / zoom</dt><dd data-audio-debug-field="fxOffsets">—</dd>
+                          <dt>Active auto ripples</dt><dd data-audio-debug-field="fxRipples">—</dd>
+                          <dt>Last trigger</dt><dd data-audio-debug-field="fxLast">none</dd>
+                        </dl>
+                      </section>
+                      <section class="audio-debug-card">
+                        <h3>Recent detected beats</h3><p data-audio-debug-no-events>No new beats observed in this history.</p><ol data-audio-debug-events></ol>
+                        <p>Reports contain numeric diagnostics and route settings, with no recorded audio.</p>
+                      </section>
+                    </div>
+                  </details>
+                <details id="growth-vitality-diagnostics" class="growth-vitality-hud" hidden>
+                  <summary>Vitality diagnostics <kbd>D</kbd></summary>
+                  <div class="growth-vitality-hud__body">
+                    <p data-vitality-field="state">Waiting for telemetry</p>
+                    <dl>
+                      <dt>Diagnosis</dt><dd data-vitality-field="diagnosis"></dd>
+                      <dt>Primary blocker</dt><dd data-vitality-field="primary"></dd>
+                      <dt>All blockers</dt><dd data-vitality-field="countdowns"></dd>
+                      <dt>Probe age</dt><dd data-vitality-field="age"></dd>
+                      <dt>Probe timestamp</dt><dd data-vitality-field="probe"></dd>
+                      <dt>RGB contrast / energy / delta</dt><dd data-vitality-field="rgb"></dd>
+                      <dt>Native contrast / brightness / delta</dt><dd data-vitality-field="native"></dd>
+                      <dt>RGB clipping / native black / white</dt><dd data-vitality-field="rgb-clipping"></dd>
+                      <dt>Hidden energy / delta</dt><dd data-vitality-field="hidden"></dd>
+                      <dt>Clipping / eligible coverage</dt><dd data-vitality-field="coverage"></dd>
+                      <dt>Baseline</dt><dd data-vitality-field="baseline"></dd>
+                      <dt>Recovery</dt><dd data-vitality-field="recovery"></dd>
+                      <dt>Recovery outcomes</dt><dd data-vitality-field="outcomes"></dd>
+                      <dt>Observation window</dt><dd data-vitality-field="observation"></dd>
+                      <dt>Envelope dose</dt><dd data-vitality-field="dose"></dd>
+                      <dt>Remaining envelope estimate</dt><dd data-vitality-field="remaining-dose"></dd>
+                      <dt>Spore lifetime</dt><dd data-vitality-field="lifetime"></dd>
+                      <dt>Last cancellation</dt><dd data-vitality-field="cancellation"></dd>
+                    </dl>
+                    <div class="growth-vitality-hud__actions">
+                      <button type="button" class="mini-button" data-vitality-force>Force Probe</button>
+                      <button type="button" class="mini-button" data-vitality-spore>Test Spore</button>
+                      <label><input type="checkbox" data-vitality-raw />Raw State View</label>
+                    </div>
+                    <p>Raw atlas: channels 0–3 / 4–7 / 8–11, left to right. Encoded bytes; 127 is neutral. Exports use the normal view.</p>
+                    <p>Test Spore requires a running clock and a fresh probe. It bypasses recovery opt-in and baseline learning only. Recovery uses a checkpoint seed envelope over simulation updates. Application counts track meaningful dispatch; outcomes require sustained contrast after delivery.</p>
+                    <details><summary>Baseline reference &amp; provenance</summary><pre data-vitality-field="reference"></pre></details>
+                    <details><summary>Spore locations &amp; actions</summary><pre data-vitality-field="spores"></pre><pre data-vitality-field="actions"></pre></details>
+                    <details><summary>Geometry: base / modulated / applied</summary><pre data-vitality-field="geometry"></pre></details>
+                    <details><summary>Display vs. raw · upstream NaN/Inf unavailable</summary><pre data-vitality-field="display"></pre></details>
+                  </div>
+                </details>
+
+                </section>
+              </div>
               <div
                 id="growth-canvas-tools"
                 class="growth-canvas-tools tool-rail hidden"

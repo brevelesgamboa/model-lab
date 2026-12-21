@@ -508,3 +508,87 @@ test("connectNodeSource connects debug-synth node graphs, enforces session token
   assert.equal(await pending, false);
   assert.equal(controller.status, "idle");
 });
+
+test("getDiagnostics reports cached telemetry, kick decisions, waveform clipping, and stays immutable", () => {
+  const controller = new RhythmController();
+  const initial = controller.getDiagnostics(100);
+  assert.equal(initial.status, "idle");
+  assert.equal(initial.contextState, "not-created");
+  assert.equal(initial.sample, null);
+  assert.equal(initial.lastBeat, null);
+  assert.equal(initial.levels.onsetTimestamp, null);
+
+  const { controller: primed, mock: primedMock } = configuredController();
+  primed.resetAnalysis();
+  primedMock.setTone(55, -8);
+  primed.update(100);
+  assert.equal(primed.getDiagnostics(100).sample.kickDecision, "priming");
+
+  const { controller: active, mock } = configuredController();
+  mock.setSilence();
+  active.update(100);
+  assert.equal(active.getDiagnostics(125).sample.kickDecision, "silence");
+  assert.equal(active.getDiagnostics(125).sample.ageMs, 25);
+  assert.equal(active.getDiagnostics(125).sample.waveformAvailable, false);
+  assert.equal(active.getDiagnostics(125).sample.peak, null);
+  assert.equal(active.getDiagnostics(125).sample.clippedFraction, null);
+
+  // Float waveform enables RMS, peak, DC offset, and clipping diagnostics.
+  let wave = new Float32Array(mock.analyser.fftSize);
+  mock.analyser.getFloatTimeDomainData = (target) => target.set(wave);
+  for (let i = 0; i < wave.length; i += 1) {
+    wave[i] = i % 2 === 0 ? 1.0 : -1.0;
+  }
+  mock.setTone(500, -18);
+  active.update(150);
+  const clipped = active.getDiagnostics(150);
+  assert.equal(clipped.sample.waveformAvailable, true);
+  assert.equal(clipped.sample.peak, 1);
+  assert.equal(clipped.sample.clippedFraction, 1);
+  assert.equal(clipped.sample.kickDecision, "low-energy");
+
+  // Quiet kick-band energy rejects as low-energy after priming.
+  wave.fill(0);
+  for (let i = 0; i < wave.length; i += 1) {
+    wave[i] = i % 2 === 0 ? 0.05 : -0.05;
+  }
+  active.update(200);
+  assert.equal(active.getDiagnostics(200).sample.kickDecision, "low-energy");
+
+  // Strong kick onset accepts, then refractory blocks rapid follow-up, then below-threshold holds steady.
+  mock.setTone(55, -8);
+  active.update(250);
+  const accepted = active.getDiagnostics(260);
+  assert.equal(accepted.sample.kickDecision, "accepted");
+  assert.equal(accepted.sample.refractoryRemainingMs, 160);
+  assert.equal(accepted.lastBeat.beatId, 1);
+  assert.equal(accepted.lastBeat.timestamp, 250);
+  const strength = accepted.lastBeat.strength;
+  assert.ok(strength > 0);
+
+  // Mutating returned snapshot objects never mutates controller state.
+  accepted.sample.rawBands.low = 999;
+  accepted.sample.bandGains.low = 999;
+  accepted.lastBeat.strength = 0;
+  assert.notEqual(active.getDiagnostics(260).sample.rawBands.low, 999);
+  assert.notEqual(active.getDiagnostics(260).sample.bandGains.low, 999);
+  assert.equal(active.getDiagnostics(260).lastBeat.strength, strength);
+
+  mock.setSilence();
+  active.update(280);
+  assert.equal(active.getDiagnostics(280).lastBeat.beatId, 1);
+  assert.equal(active.getDiagnostics(280).lastBeat.strength, strength);
+
+  mock.setTone(55, -4);
+  active.update(320);
+  assert.equal(active.getDiagnostics(320).sample.kickDecision, "refractory");
+  assert.equal(active.getDiagnostics(320).sample.refractoryRemainingMs, 90);
+
+  active.update(500);
+  assert.equal(active.getDiagnostics(500).sample.kickDecision, "below-threshold");
+
+  // Sample gap > 500ms resets analysis and reports sample-gap.
+  active.update(1200);
+  assert.equal(active.getDiagnostics(1200).sample.kickDecision, "sample-gap");
+  assert.equal(active.getDiagnostics(1200).lastBeat, null);
+});

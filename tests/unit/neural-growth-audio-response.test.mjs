@@ -4,6 +4,7 @@ import {
   AudioResponse,
   applyAudioPreset,
   AUDIO_PRESETS,
+  getAudioPresetProfile,
   SPORE_POLICY,
   RECOVERY_POLICY,
 } from "../../assets/js/models/neural-growth/audio-response.js";
@@ -15,19 +16,30 @@ import {
   updateModulationBounds,
 } from "../../assets/js/core/modulation-matrix.js";
 
-test("audio presets expose only Off and a Kick preset targeting safe visual parameters", () => {
+test("audio presets expose Off plus display-safe Kick and multi-band profiles", () => {
   assert.deepEqual(
     AUDIO_PRESETS.map(({ value, label }) => ({ value, label })),
     [
       { value: "off", label: "Off" },
       { value: "kick", label: "Kick" },
+      { value: "low_breath", label: "Low Breath" },
+      { value: "prism", label: "Prism Shimmer" },
+      { value: "full_kit", label: "Full Kit" },
     ],
   );
-  const kick = AUDIO_PRESETS[1];
-  assert.deepEqual(Object.keys(kick.routes), ["echoDecay", "palettePhase"]);
-  for (const route of Object.values(kick.routes)) {
-    assert.equal(route.source, "audioBeat");
-  }
+  assert.equal(getAudioPresetProfile("off"), null);
+  const kick = AUDIO_PRESETS.find(({ value }) => value === "kick");
+  assert.deepEqual(Object.keys(kick.routes), ["palettePhase"]);
+  assert.equal(kick.routes.palettePhase.source, "audioBeat");
+  assert.ok(kick.impulses.kick.ripple);
+  assert.ok(kick.impulses.kick.echoHoldDecay >= 0.9);
+  assert.ok(kick.impulses.kick.echoHoldSeconds >= 0.4);
+  // low_breath and full_kit drive Cartesian-visible impulses, not only geometryStrength.
+  assert.ok(getAudioPresetProfile("low_breath").low.zoomPulse > 0);
+  assert.ok(getAudioPresetProfile("low_breath").low.echoFloorDecay > 0.7);
+  assert.ok(getAudioPresetProfile("full_kit").low.zoomPulse > 0);
+  assert.ok(getAudioPresetProfile("full_kit").kick.ripple);
+  assert.ok(getAudioPresetProfile("prism").high.chromaBoost > 0);
 });
 
 test("route-only Kick preset preserves user routes, explicit Off, base parameters and LFOs", () => {
@@ -41,30 +53,24 @@ test("route-only Kick preset preserves user routes, explicit Off, base parameter
   setAudioRoute(id, "palettePhase", { source: "none", depth: 0.25 });
   applyAudioPreset(id, "kick", keys);
   assert.equal(audioMatrixForModel(id).palettePhase.source, "none");
-  assert.equal(audioMatrixForModel(id).echoDecay.owner, "preset");
-  assert.equal(audioMatrixForModel(id).echoDecay.source, "audioBeat");
+  assert.equal(audioMatrixForModel(id).echoDrift.owner, "user");
 
-  // Editing a preset route explicitly transfers ownership, including Off.
-  setAudioRoute(id, "echoDecay", {
-    source: "audioMid",
-    depth: 0.1,
-    owner: "user",
-  });
-  // Retired or unknown preset names resolve to Off without removing user routes.
-  applyAudioPreset(id, "kick-spore", keys);
-  assert.equal(audioMatrixForModel(id).echoDecay.source, "audioMid");
-  assert.equal(audioMatrixForModel(id).echoDecay.owner, "user");
+  // Full Kit claims only unclaimed keys and preserves user-owned routes.
+  applyAudioPreset(id, "full_kit", keys);
+  assert.equal(audioMatrixForModel(id).palettePhase.source, "none");
+  assert.equal(audioMatrixForModel(id).echoDrift.owner, "user");
+  applyAudioPreset(id, "off", keys);
 
-  // Re-apply Kick after clearing echoDecay so preset ceiling behavior is exercised.
+  // Synthetic preset-owned ceiling route verifies ceiling enforcement stays intact.
   restoreAudioMatrix(
     id,
     {
       echoDrift: { source: "audioHigh", depth: -0.2 },
       palettePhase: { source: "audioBeat", depth: 0.3, owner: "user" },
+      echoDecay: { source: "audioBeat", depth: 0.8, owner: "preset", ceiling: 0.7 },
     },
     keys,
   );
-  applyAudioPreset(id, "kick", keys);
   const matrix = audioMatrixForModel(id);
   assert.equal(matrix.echoDrift.depth, -0.2);
   assert.equal(matrix.palettePhase.owner, "user");

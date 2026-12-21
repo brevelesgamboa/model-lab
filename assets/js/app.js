@@ -211,6 +211,21 @@ const growthController = createGrowthController({
   getModel: () => currentModel,
   getView: () => currentView,
   render: renderCurrentFrame,
+  getAudioDebugState: () => ({
+    modelId: currentModel.id,
+    pattern: currentParameters.pattern,
+    simulationSize: currentModel.simulationSize,
+    controls: currentModel.controls.filter((definition) =>
+      supportsModulation(currentModel, definition),
+    ),
+    baseParameters: currentParameters,
+    routes: audioMatrixForModel(currentModel.id),
+    renderedParameters: latestRender?.effectiveParameters,
+    renderAgeMs: latestRender ? performance.now() - latestRender.renderedAt : null,
+    playing: playback.isActive(),
+    busy: playback.isSuspended() || gifEncoding || hqRendering,
+    audioEffects: currentModel.getAudioEffectDiagnostics?.() || null,
+  }),
   setAnimation,
   setStatus,
   withExclusiveCompute,
@@ -317,6 +332,23 @@ const controlsController = createControlsController({
       dreamController.spatialMaskController?.onSpatialFocusSelect?.(value);
     }
     if (currentModel.id === "neural-growth") {
+      if (
+        [
+          "pattern",
+          "resonanceMode",
+          "audioPreset",
+          "palette",
+          "channelView",
+          "coordinateTransform",
+        ].includes(definition.key)
+      ) {
+        controlsController.syncGuidance([
+          "pattern",
+          "resonanceMode",
+          "audioPreset",
+          "palette",
+        ]);
+      }
       growthController.update();
     }
     renderCurrentFrame({ forceAnalysis: true });
@@ -352,6 +384,7 @@ function acceptRenderedFrame({
     });
   if (shouldAnalyze) lastAnalyzedAt = now;
   latestRender = {
+    renderedAt: now,
     backend: result?.backend || model.backend,
     modelMetrics: result?.modelMetrics || {},
     commonMetrics,
@@ -571,9 +604,10 @@ function defaultLfoState(model) {
 }
 
 function sanitizedLfoState(model, stored) {
+  const source = model.migrateLfoRoutes?.(stored) ?? stored;
   const defaults = defaultLfoState(model);
   Object.keys(defaults).forEach((key) => {
-    const candidate = stored?.[key];
+    const candidate = source?.[key];
     if (!candidate || typeof candidate !== "object") return;
     defaults[key] = sanitizeLfoConfig(candidate);
   });
@@ -841,8 +875,20 @@ function invalidateCurrentRun(message = "CURRENT FRAME NOT SAVED") {
 function syncRangeControl(definition, value, { render = true } = {}) {
   const control = controlElements.get(definition.key);
   const next = coerceRangeValue(definition, value);
+  const defaults = currentModel?.parameterDefaultsForChange?.(
+    definition.key,
+    next,
+    currentParameters,
+  );
   currentParameters[definition.key] = next;
   currentModel?.onParameterChange?.(definition.key, next);
+  if (defaults) {
+    for (const [key, defaultValue] of Object.entries(defaults)) {
+      if (currentParameters[key] === defaultValue) continue;
+      currentParameters[key] = defaultValue;
+      controlsController.syncControl(key);
+    }
+  }
   if (control) {
     control.slider.value = String(next);
     control.fine.value = String(next);
@@ -851,6 +897,20 @@ function syncRangeControl(definition, value, { render = true } = {}) {
   modelParameterState.set(currentModel.id, deepClone(currentParameters));
   markPresetCustom();
   invalidateCurrentRun("PARAMETERS CHANGED - SAVE WHEN READY");
+  if (
+    currentModel.id === "neural-growth" &&
+    [
+      "stateInertia",
+      "phaseSwirl",
+      "angleWave",
+      "perceptionDrift",
+      "harmonicWarp",
+      "coherentNoise",
+      "echoDecay",
+    ].includes(definition.key)
+  ) {
+    controlsController.syncGuidance(["resonanceMode", "audioPreset", "palette"]);
+  }
   if (
     currentModel.id === "inception-dream" &&
     [
@@ -1794,7 +1854,8 @@ function restoreRun(record) {
   modelLfoState.set(currentModel.id, deepClone(currentLfoState));
   restoreAudioMatrix(
     currentModel.id,
-    record.audioModulation,
+    currentModel.migrateAudioRoutes?.(record.audioModulation) ??
+      record.audioModulation,
     currentModel.controls
       .filter((definition) => supportsModulation(currentModel, definition))
       .map(({ key }) => key),

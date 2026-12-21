@@ -188,20 +188,14 @@ test("raw 12-channel atlas restores cleanly, stays outside PNG snapshots, and wo
   expect(bytes.toString("base64")).toBe(expected);
   await expect(raw).toBeChecked();
   expect(await page.evaluate(() => "rawStateView" in window.__vitalityModel.parameters)).toBe(false);
-  await raw.uncheck();
-  await expect.poll(() => page.evaluate(() => window.__vitalityModel.getVitalityDiagnostics().display.rawStateView)).toBe(false);
+  await raw.check();
   await page.locator("#toggle-fullscreen").click();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe("output-panel");
-  await expect(hud).toBeVisible();
-  const bounds = await hud.boundingBox();
-  expect(bounds.x).toBeGreaterThanOrEqual(0);
-  expect(bounds.y).toBeGreaterThanOrEqual(0);
-  await raw.check();
-  await raw.evaluate((node) => node.blur());
+  await expect.poll(() => page.evaluate(() => window.__vitalityModel.getVitalityDiagnostics().display.rawStateView)).toBe(true);
   await page.keyboard.press("d");
-  await expect(hud).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.__vitalityModel.getVitalityDiagnostics().display.rawStateView)).toBe(false);
   await page.evaluate(() => document.exitFullscreen());
+  await expect(hud).toBeHidden();
 });
 
 test("growth sections default to Pattern and keep brush settings in the right rail", async ({
@@ -706,7 +700,7 @@ test("Growth controls, switching, navigation and viewport changes preserve GPU s
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await selectGrowth(page);
-  await expect(page.locator(".modulation-toggle:visible")).toHaveCount(16);
+  await expect(page.locator(".modulation-toggle:visible")).toHaveCount(18);
   await expect(page.locator("#save-gif")).toBeDisabled();
   await expect(page.locator("#run-experiment")).toBeEnabled();
   await expect(page.locator("#randomize-all")).toBeHidden();
@@ -3901,7 +3895,7 @@ test("photo guide survives checkpoint, grid and restart changes with GPU-only an
   await expect(page.locator("#growth-photo-status")).toContainText("Photo cleared");
 });
 
-test("Neural Growth Diagnostics HUD Audio Test synthesizes low/mid/high/kick bands, stays silent by default, and cleans up on hide", async ({
+test("Neural Growth audio dock synthesizes low/mid/high/kick bands, stays muted by default, and cleans up on close", async ({
   page,
 }) => {
   await page.goto("/?growthDebug=1");
@@ -3909,10 +3903,19 @@ test("Neural Growth Diagnostics HUD Audio Test synthesizes low/mid/high/kick ban
   const hud = page.locator("#growth-vitality-diagnostics");
   await expect(hud).toBeVisible();
 
-  const audioSection = hud.locator("[data-vitality-audio]");
+  const audioSection = page.locator("#growth-audio-debug");
+  const dock = page.locator("#growth-debug-dock");
+  const outputPanel = page.locator("#output-panel");
   await expect(audioSection).not.toHaveAttribute("open", "");
-  await audioSection.locator("summary").click();
+  await page.locator("#open-growth-debug").click();
   await expect(audioSection).toHaveAttribute("open", "");
+  const [panelBox, dockBox] = await Promise.all([
+    outputPanel.boundingBox(),
+    dock.boundingBox(),
+  ]);
+  expect(dockBox.y).toBeGreaterThanOrEqual(panelBox.y + panelBox.height);
+  expect(Math.abs(dockBox.x - panelBox.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(dockBox.width - panelBox.width)).toBeLessThanOrEqual(2);
 
   const preset = audioSection.locator("[data-audio-debug-preset]");
   const toggle = audioSection.locator("[data-audio-debug-toggle]");
@@ -3928,7 +3931,7 @@ test("Neural Growth Diagnostics HUD Audio Test synthesizes low/mid/high/kick ban
   await expect(monitor).not.toBeChecked();
   await expect(toggle).toHaveText("Start Synth");
   await expect(sourceField).toHaveText("off · idle");
-  await expect(preset.locator("option")).toHaveCount(7);
+  await expect(preset.locator("option")).toHaveCount(8);
 
   // Start Low 70 Hz tone and confirm Low band dominates while speaker monitoring stays off.
   await preset.selectOption("low-70");
@@ -3955,13 +3958,51 @@ test("Neural Growth Diagnostics HUD Audio Test synthesizes low/mid/high/kick ban
     .poll(async () => Number(await highField.textContent()))
     .toBeGreaterThan(0.25);
 
-  // Switch to Kick Pulse, adjust BPM slider, and confirm beat detection increments beatId.
+  // Switch to Digital Silence and confirm the signal gate rejects it cleanly.
+  await preset.selectOption("silence");
+  await expect(audioSection.locator('[data-audio-debug-field="gate"]')).toContainText("Below gate");
+  await expect(audioSection.locator('[data-audio-debug-field="kickDecision"]')).toHaveText("silence");
+  await expect(audioSection.locator("[data-audio-debug-diagnosis]")).toContainText("below the signal gate");
+
+  // Switch to Kick Pulse, adjust BPM slider, and confirm beat detection increments beatId and logs events.
   await preset.selectOption("kick-pulse");
   await bpm.fill("150");
   await expect(bpmOut).toHaveText("150 BPM");
   await expect
     .poll(async () => Number(await beatIdField.textContent()))
     .toBeGreaterThanOrEqual(1);
+  await expect(audioSection.locator("[data-audio-debug-events] li").first()).toContainText("Beat ");
+  await expect(audioSection.locator('[data-audio-debug-field="samples"]')).not.toHaveText("0 / 240 samples · live");
+
+  // Route table explains paused visuals, and detector sliders keep 3-decimal precision in sync with the Mod drawer.
+  await audioSection.locator('[data-audio-setting="kickOffset"]').fill("0.065");
+  await expect(audioSection.locator('[data-audio-setting-output="kickOffset"]')).toHaveText("0.065");
+  const rotation = page.locator('[data-parameter="rotation"]');
+  await rotation.locator(".modulation-toggle").click();
+  await expect(rotation.locator('[data-field="kickOffset"]')).toHaveValue("0.065");
+  await rotation.locator('[data-field="audioSource"]').selectOption("audioLow");
+  await expect(page.locator("#toggle-animation")).toHaveText("CLOCK: ON");
+  await expect(audioSection.locator('[data-audio-route="rotation"]')).toBeVisible();
+  await page.locator("#toggle-animation").click();
+  await expect(page.locator("#toggle-animation")).toHaveText("CLOCK: OFF");
+  await expect(audioSection.locator('[data-audio-route="rotation"]')).toContainText("Clock paused");
+
+  // Freeze view pauses sample updates, Clear history empties the frozen view, and Export report writes JSON telemetry only.
+  const freeze = audioSection.locator("[data-audio-debug-freeze]");
+  await freeze.click();
+  await expect(freeze).toHaveAttribute("aria-pressed", "true");
+  await expect(audioSection.locator("[data-audio-debug-freeze-note]")).toBeVisible();
+  await audioSection.locator("[data-audio-debug-clear]").click();
+  await expect(audioSection.locator('[data-audio-debug-field="samples"]')).toHaveText("0 / 240 samples · frozen view");
+  const downloaded = page.waitForEvent("download");
+  await audioSection.locator("[data-audio-debug-export]").click();
+  const report = JSON.parse(await readFile(await (await downloaded).path(), "utf8"));
+  expect(report.format).toBe("gl-bench-audio-debug-v1");
+  expect(report.frozen).toBe(true);
+  expect(report.visual.routes.some((route) => route.key === "rotation")).toBe(true);
+  expect(report.audio.sample).not.toHaveProperty("waveform");
+  await freeze.click();
+  await expect(freeze).toHaveAttribute("aria-pressed", "false");
 
   // Stop Synth cleanly returns rhythmController to idle/off.
   await toggle.click();
@@ -3969,12 +4010,15 @@ test("Neural Growth Diagnostics HUD Audio Test synthesizes low/mid/high/kick ban
   await expect(sourceField).toHaveText("off · idle");
   await expect(page.locator("#toggle-audio-input")).toHaveText("Audio: Off");
 
-  // One-shot trigger wakes debug-synth and stops cleanly when HUD hides via 'D'.
+  // The independent Growth diagnostics toggle does not stop the audio test.
   await audioSection.locator('[data-audio-debug-hit="kick"]').click();
   await expect(sourceField).toHaveText("debug-synth · active");
   await page.locator("body").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("d");
   await expect(hud).toBeHidden();
+  await expect(sourceField).toHaveText("debug-synth · active");
+  // Closing Audio debug stops only its own synth.
+  await audioSection.locator(":scope > summary").click();
   await expect
     .poll(() =>
       page.evaluate(async () => {
@@ -3984,4 +4028,161 @@ test("Neural Growth Diagnostics HUD Audio Test synthesizes low/mid/high/kick ban
       }),
     )
     .toBe("off:idle");
+});
+
+test("Resonance sliders auto-switch from off to custom cleanly, preserve audio routes and echo, and expose MOD on all temporal sliders", async ({
+  page,
+}) => {
+  await observeVitalityModel(page);
+  await selectGrowth(page);
+
+  const modeSelect = page.getByLabel("RESONANCE MODE", { exact: true });
+  const driftInput = page.getByLabel("PERCEPTION DRIFT exact value", {
+    exact: true,
+  });
+  const echoDecayInput = page.getByLabel("TEMPORAL ECHO DECAY exact value", {
+    exact: true,
+  });
+  const inertiaMod = page.locator(
+    'button.modulation-toggle[data-key="stateInertia"]',
+  );
+  const growthSpeedLabel = page.locator(
+    '[data-parameter="growthSpeed"] .control-effective',
+  );
+
+  await expect(modeSelect).toHaveValue("off");
+  await expect(modeSelect.locator("option")).toHaveCount(7);
+  for (const key of [
+    "stateInertia",
+    "phaseSwirl",
+    "angleWave",
+    "perceptionDrift",
+    "harmonicWarp",
+    "coherentNoise",
+  ]) {
+    await expect(
+      page.locator(`button.modulation-toggle[data-key="${key}"]`),
+    ).toBeVisible();
+  }
+
+  // Leaving a slider at 0 keeps RESONANCE MODE at off.
+  await driftInput.fill("0");
+  await expect(modeSelect).toHaveValue("off");
+  await expect
+    .poll(() => page.evaluate(() => window.__growthRuntime.resonance.enabled))
+    .toBe(false);
+
+  // Moving a slider to nonzero flips the dropdown to custom without overwriting other readouts' casing.
+  await driftInput.fill("0.02");
+  await expect(modeSelect).toHaveValue("custom");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          `${window.__growthRuntime.resonance.enabled}:${window.__growthRuntime.resonance.perceptionDrift}`,
+      ),
+    )
+    .toBe("true:0.02");
+  await expect(growthSpeedLabel).toHaveText("Value 30");
+  await page.locator("#step-growth").click();
+  await expect(modeSelect).toHaveValue("custom");
+
+  // Switching RESONANCE MODE leaves Echo controls untouched.
+  await echoDecayInput.fill("0.42");
+  await modeSelect.selectOption("bio_storm");
+  await expect(echoDecayInput).toHaveValue("0.42");
+
+  // Assign an audio route on STATE INERTIA, then switch RESONANCE MODE back to off:
+  // base sliders reset to 0 while the audio route remains intact.
+  await inertiaMod.click();
+  const inertiaDrawer = page.locator(
+    '[data-parameter="stateInertia"] .modulation-drawer',
+  );
+  await inertiaDrawer.locator('[data-field="audioSource"]').selectOption("audioLow");
+  await modeSelect.selectOption("off");
+  await expect(driftInput).toHaveValue("0");
+  await expect(inertiaDrawer.locator('[data-field="audioSource"]')).toHaveValue(
+    "audioLow",
+  );
+  expect(
+    await page.evaluate(async () => {
+      const { getAudioRoute } = await import(
+        "/assets/js/core/modulation-matrix.js"
+      );
+      return getAudioRoute("neural-growth", "stateInertia").source;
+    }),
+  ).toBe("audioLow");
+});
+
+test("Kick audio preset fires display ripples and lingering echo hold visible in the debug dock", async ({
+  page,
+}) => {
+  await observeVitalityModel(page);
+  await selectGrowth(page);
+  // Keep software WebGL frames well under rhythm-controller's 500ms sample-gap reset
+  // while verifying display-only kick impulses still animate at growthSpeed 0.
+  await page.locator("#quality-select").selectOption("economy");
+  await page.getByLabel("GROWTH SPEED exact value", { exact: true }).fill("0");
+  await page.getByLabel("AUDIO PRESET", { exact: true }).selectOption("kick");
+  await page.locator("#open-growth-debug").click();
+  const audioSection = page.locator("#growth-audio-debug");
+  await audioSection.locator("[data-audio-debug-preset]").selectOption("kick-pulse");
+  await audioSection.locator("[data-audio-debug-bpm]").fill("150");
+  await audioSection.locator("[data-audio-debug-toggle]").click();
+  await expect(audioSection.locator('[data-audio-debug-field="fxLast"]')).toContainText(
+    "kick",
+  );
+  await expect
+    .poll(async () =>
+      (await audioSection.locator('[data-audio-debug-field="fxEcho"]').textContent()) || "",
+    )
+    .toMatch(/0\.910/);
+  await audioSection.locator("[data-audio-debug-toggle]").click();
+  await page.locator("#toggle-animation").click();
+  await expect(audioSection.locator('[data-audio-debug-field="fxRipples"]')).toHaveText("0");
+  await expect(audioSection.locator('[data-audio-debug-field="fxEcho"]')).toHaveText("off");
+});
+
+test("Pattern traits and cross-parameter hints refresh on noStartup pattern switches without altering control readouts", async ({
+  page,
+}) => {
+  await selectGrowth(page);
+  await expect(page.locator(".modulation-toggle:visible")).toHaveCount(18);
+  const patternSelect = page.getByLabel("PATTERN", { exact: true });
+  const patternBlock = page.locator(".control-block", { has: patternSelect });
+  await expect(patternBlock.locator(".control-guidance__tag")).toHaveText(
+    "INCEPTION",
+  );
+  await expect(patternBlock.locator(".control-guidance__text")).toContainText(
+    "Rough guide:",
+  );
+
+  // Switch to a noStartup catalog pattern (parameterDefaultsForChange returns null).
+  await patternSelect.selectOption("membrane-field");
+  await expect(patternBlock.locator(".control-guidance__tag")).toHaveText(
+    "ORGANIC",
+  );
+  await expect(patternBlock.locator(".control-guidance__text")).toContainText(
+    "Rough guide:",
+  );
+
+  // Verify AUDIO PRESET heads-up updates reactively from base controls (channelView).
+  const audioSelect = page.getByLabel("AUDIO PRESET", { exact: true });
+  const audioBlock = page.locator(".control-block", { has: audioSelect });
+  const channelSelect = page.getByLabel("CHANNEL INSPECTOR", { exact: true });
+  await audioSelect.selectOption("kick");
+  await channelSelect.selectOption("fast_signals");
+  await expect(audioBlock.locator(".control-guidance__text")).toContainText(
+    "Phenotype",
+  );
+  await channelSelect.selectOption("phenotype");
+  await expect(audioBlock.locator(".control-guidance")).toBeHidden();
+
+  // Dragging harmonicWarp while already in custom must not clobber GROWTH SPEED readout casing.
+  const growthSpeedLabel = page.locator(
+    '[data-parameter="growthSpeed"] .control-effective',
+  );
+  await page.getByLabel("RESONANCE MODE", { exact: true }).selectOption("custom");
+  await page.getByLabel("HARMONIC WARP exact value", { exact: true }).fill("0.22");
+  await expect(growthSpeedLabel).toHaveText("Value 30");
 });

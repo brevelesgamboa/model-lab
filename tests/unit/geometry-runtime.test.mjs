@@ -45,12 +45,12 @@ test("runtime guards combined audio and LFO pitch while retaining resonance uplo
   const resonance = new ResonanceConfig({
     enabled: true,
     perceptionDrift: 0.02,
-    latentFeedback: 0.35,
+    stateInertia: 0.35,
   });
-  for (const [time, depth, expectedPitch, strength, expectedStrength] of [
+  for (const [idx, [time, depth, expectedPitch, strength, expectedStrength]] of [
     [0.25, 1, SPIRAL_MAX_PITCH_RADIANS, 2, 1],
     [0.75, -1, -SPIRAL_MAX_PITCH_RADIANS, -1, 0],
-  ]) {
+  ].entries()) {
     const degrees = applyAudioModulation(
       definition,
       applyLfo(definition, 0, lfo, time),
@@ -71,10 +71,55 @@ test("runtime guards combined audio and LFO pitch while retaining resonance uplo
       expectedStrength,
     );
     assert.equal(uploads.get("perception").u_angle, 0.3);
-    assert.equal(uploads.get("perception").u_perceptionPhase, step * 0.02);
+    const expectedPhase = (idx + 1) * 0.02;
+    assert.ok(Math.abs(uploads.get("perception").u_perceptionPhase - expectedPhase) < 1e-10);
     assert.equal(uploads.get("update").u_resonanceFeedback, 0.35);
+    assert.equal(uploads.get("update").u_resonanceActive, 1);
     assert.equal(runtime.steps, step + 1);
   }
+});
+
+test("temporal resonance uploads hidden-only harmonic warp, phase swirl, and seamless wave/noise clocks", () => {
+  const { runtime, canvas, uploads } = drawRuntime();
+  runtime.step(1, { resonance: new ResonanceConfig({ enabled: false }) });
+  assert.equal(uploads.get("update").u_resonanceActive, 0);
+  assert.equal(uploads.get("hidden").u_activationWarp, 0.0);
+  assert.equal(uploads.get("delta").u_activationWarp, 0.0);
+
+  const resonance = new ResonanceConfig({
+    enabled: true,
+    stateInertia: 0.2,
+    phaseSwirl: -0.04,
+    angleWave: 0.5,
+    angleWaveFreq: 3,
+    harmonicWarp: 0.6,
+    coherentNoise: 0.08,
+  });
+  runtime.step(1, { resonance });
+  assert.equal(uploads.get("update").u_resonanceActive, 1);
+  assert.equal(uploads.get("update").u_resonanceFeedback, 0.2);
+  assert.equal(uploads.get("update").u_phaseSwirl, -0.04);
+  assert.equal(uploads.get("update").u_noiseStrength, 0.08);
+  assert.ok(Math.abs(uploads.get("update").u_noiseTime - 0.025) < 1e-10);
+  assert.equal(uploads.get("perception").u_angleWaveAmp, 0.5);
+  assert.equal(uploads.get("perception").u_angleWaveFreq, 3);
+  assert.ok(Math.abs(uploads.get("perception").u_waveTime - 0.04) < 1e-10);
+  assert.equal(uploads.get("hidden").u_activationWarp, 0.6);
+  assert.ok(
+    Math.abs(uploads.get("hidden").u_warpFrequency - (1.5 + (Math.PI * 2 - 1.5) * 0.6)) < 1e-10,
+  );
+  assert.equal(uploads.get("delta").u_activationWarp, 0.0);
+
+  runtime.draw(canvas, { echoDecay: 0.8 });
+  assert.equal(uploads.get("echo").u_angleWaveAmp, 0.5);
+  assert.equal(uploads.get("echo").u_angleWaveFreq, 3);
+  assert.ok(Math.abs(uploads.get("echo").u_waveTime - 0.04) < 1e-10);
+
+  const waveBefore = runtime.waveTime;
+  const noiseBefore = runtime.noiseTime;
+  runtime.step(0, { resonance });
+  assert.equal(runtime.waveTime, waveBefore);
+  assert.equal(runtime.noiseTime, noiseBefore);
 });
 
 function drawRuntime() {
@@ -222,8 +267,87 @@ test("echo field uses the applied perception phase and paused sync refreshes it"
   runtime.draw(canvas, { echoDecay: 0.8 });
   assert.equal(runtime.steps, 23);
   assert.equal(uploads.get("echo").u_angle, 0.7);
-  assert.equal(uploads.get("echo").u_perceptionPhase, 23 * 0.02);
+  assert.ok(Math.abs(uploads.get("echo").u_perceptionPhase - 3 * 0.02) < 1e-10);
   runtime.draw(canvas, { echoDecay: 0.8, echoMode: "linear_drift" });
   assert.equal(uploads.get("echo").u_mode, 2);
   assert.equal(uploads.get("echo").u_angle, 0.7);
+});
+
+test("echo draw normalizes decay/drift by dt, handles zero dt, and clears stale history safely", () => {
+  const { runtime, canvas, copies, uploads } = drawRuntime();
+  let clears = 0;
+  runtime.clearEchoHistory = () => {
+    clears += 1;
+  };
+  runtime.draw(canvas, {
+    echoDecay: 0.9,
+    echoDrift: 0.5,
+    echoChroma: 0.25,
+    echoDeltaSeconds: 1 / 60,
+    channelView: "phenotype",
+  });
+  const at60 = uploads.get("echo");
+  assert.ok(Math.abs(at60.u_decay - 0.9) < 1e-10);
+  assert.ok(Math.abs(at60.u_driftStep - 0.5 * 0.006) < 1e-10);
+  assert.equal(at60.u_echoChroma, 0.25);
+
+  runtime.draw(canvas, {
+    echoDecay: 0.9,
+    echoDrift: 0.5,
+    echoDeltaSeconds: 1 / 120,
+    channelView: "phenotype",
+  });
+  const at120 = uploads.get("echo");
+  assert.ok(Math.abs(at120.u_decay - Math.sqrt(0.9)) < 1e-10);
+  assert.ok(Math.abs(at120.u_driftStep - 0.5 * 0.006 * 0.5) < 1e-10);
+
+  // Zero dt repaint preserves history buffer without writing or flipping.
+  const copiesBefore = copies.length;
+  const indexBefore = runtime.echoIndex;
+  runtime.draw(canvas, {
+    echoDecay: 0.9,
+    echoDrift: 0.5,
+    echoDeltaSeconds: 0,
+    channelView: "phenotype",
+  });
+  assert.equal(uploads.get("echo").u_decay, 0.9);
+  assert.equal(uploads.get("echo").u_driftStep, 0);
+  assert.equal(copies.length, copiesBefore);
+  assert.equal(runtime.echoIndex, indexBefore);
+
+  // Snapshot draw with different channelView never clears echo history.
+  runtime.draw(canvas, {
+    echoDecay: 0.9,
+    channelView: "energy_heat",
+    preserveEchoHistory: true,
+  });
+  assert.equal(clears, 0);
+
+  // Switching live channelView clears stale echo history.
+  runtime.draw(canvas, {
+    echoDecay: 0.9,
+    channelView: "energy_heat",
+  });
+  assert.equal(clears, 1);
+
+  // Dropping decay to 0 clears active echo history once.
+  runtime.draw(canvas, { echoDecay: 0, channelView: "energy_heat" });
+  assert.equal(clears, 2);
+  runtime.draw(canvas, { echoDecay: 0, channelView: "energy_heat" });
+  assert.equal(clears, 2);
+});
+
+test("perceptionPhaseAccumulator wraps negative drift via Euclidean modulo and ignores step(0)", () => {
+  const { runtime, uploads } = drawRuntime();
+  const resonance = new ResonanceConfig({
+    enabled: true,
+    perceptionDrift: -0.05,
+  });
+  runtime.step(0, { resonance });
+  assert.equal(runtime.lastPerceptionPhase, 0);
+  runtime.step(2, { resonance });
+  const expected = Math.PI * 2 - 0.1;
+  assert.ok(Math.abs(uploads.get("perception").u_perceptionPhase - expected) < 1e-10);
+  runtime.step(0, { resonance });
+  assert.ok(Math.abs(runtime.lastPerceptionPhase - expected) < 1e-10);
 });

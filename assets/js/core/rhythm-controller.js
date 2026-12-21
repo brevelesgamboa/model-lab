@@ -65,6 +65,8 @@ export class RhythmController {
     this.kickGate = 0.04;
     this.kickHit = false;
     this.lastKickHitTimestamp = -Infinity;
+    this.analysis = null;
+    this.lastBeat = null;
     this.listeners = new Set();
   }
 
@@ -109,6 +111,31 @@ export class RhythmController {
 
   getLevels() {
     return this.levels;
+  }
+
+  // Read cached analysis only: diagnostics never sample the analyser or advance a beat.
+  getDiagnostics(timestamp = performance.now()) {
+    const sample = this.analysis;
+    return {
+      sourceType: this.sourceType,
+      status: this.status,
+      error: this.error ? String(this.error.message || this.error) : null,
+      contextState: this.context?.state || "not-created",
+      sampleRate: this.context?.sampleRate ?? null,
+      fftSize: this.analyser?.fftSize ?? null,
+      baseLatencyMs: Number.isFinite(this.context?.baseLatency) ? this.context.baseLatency * 1000 : null,
+      outputLatencyMs: Number.isFinite(this.context?.outputLatency) ? this.context.outputLatency * 1000 : null,
+      generation: this.generation,
+      lastBeat: this.lastBeat ? { ...this.lastBeat } : null,
+      settings: { inputGain: this.inputGain, kickOffset: this.kickOffset, kickGate: this.kickGate },
+      sample: sample ? {
+        ...sample,
+        rawBands: { ...sample.rawBands },
+        bandGains: { ...sample.bandGains },
+        ageMs: Math.max(0, timestamp - sample.timestamp),
+      } : null,
+      levels: { ...this.levels, onsetTimestamp: Number.isFinite(this.levels.onsetTimestamp) ? this.levels.onsetTimestamp : null },
+    };
   }
 
   subscribe(listener) {
@@ -403,6 +430,8 @@ export class RhythmController {
   }
 
   resetAnalysis() {
+    this.analysis = null;
+    this.lastBeat = null;
     this.generation += 1;
     this.bandPeaks = { low: 0.08, mid: 0.08, high: 0.08 };
     this.previousKickLog = 0;
@@ -492,6 +521,10 @@ export class RhythmController {
     }
     const raw = { low: 0, mid: 0, high: 0 };
     let wavePower = 0;
+    let wavePeak = 0;
+    let clippedSamples = 0;
+    let dcOffset = null;
+    const waveformAvailable = Boolean(active && this.analyser.getFloatTimeDomainData);
     let kickEnergy = 0;
     if (active) {
       if (this.frequencyData)
@@ -510,8 +543,12 @@ export class RhythmController {
         let mean = 0;
         for (const value of this.floatTimeDomainData) mean += value;
         mean /= this.floatTimeDomainData.length;
-        for (const value of this.floatTimeDomainData)
+        dcOffset = mean;
+        for (const value of this.floatTimeDomainData) {
           wavePower += (value - mean) ** 2;
+          wavePeak = Math.max(wavePeak, Math.abs(value));
+          if (Math.abs(value) >= 0.999) clippedSamples++;
+        }
         wavePower /= this.floatTimeDomainData.length;
       } else {
         // Compatibility for older analysers without float waveform support.
@@ -524,6 +561,7 @@ export class RhythmController {
       (target - previous) *
         (1 - Math.exp(-elapsed / (target > previous ? attack : release)));
     const bands = {};
+    const bandGains = {};
     for (const [key, [attack, release]] of Object.entries(BAND_TIMES)) {
       const energy = hasSignal ? raw[key] : 0;
       const peak = this.bandPeaks[key];
@@ -534,6 +572,7 @@ export class RhythmController {
         MAX_AUTO_GAIN,
         this.inputGain / Math.max(0.025, this.bandPeaks[key] - floor),
       );
+      bandGains[key] = gain;
       const target = hasSignal
         ? Math.sqrt(clampUnit((energy - floor) * gain))
         : 0;
@@ -554,18 +593,21 @@ export class RhythmController {
       this.kickEnvelope *= Math.exp(-elapsed / 0.18);
     const priming = active && this.needsOnsetPrime;
     if (active) this.needsOnsetPrime = false;
-    if (
-      hasSignal &&
-      !gap &&
-      !priming &&
-      flux > this.kickOffset + this.kickGate &&
-      kickEnergy > 0.001 &&
-      timestamp - this.lastKickHitTimestamp >= 160
-    ) {
+    const kickThreshold = this.kickOffset + this.kickGate;
+    const kickDecision = !active ? "inactive"
+      : !hasSignal ? "silence"
+        : gap ? "sample-gap"
+          : priming ? "priming"
+            : kickEnergy <= 0.001 ? "low-energy"
+              : flux <= kickThreshold ? "below-threshold"
+                : timestamp - this.lastKickHitTimestamp < 160 ? "refractory"
+                  : "accepted";
+    if (kickDecision === "accepted") {
       this.beatId += 1;
       this.onsetTimestamp = timestamp;
       this.lastKickHitTimestamp = timestamp;
       this.beatStrength = clampUnit(flux * 1.8);
+      this.lastBeat = { beatId: this.beatId, timestamp, strength: this.beatStrength };
       this.kickHit = true;
       this.kickOnsetEnvelope = this.beatStrength;
       this.kickEnvelope = Math.max(this.kickEnvelope, this.beatStrength);
@@ -585,6 +627,18 @@ export class RhythmController {
       1.5,
     );
     this.bassPhase = (this.bassPhase + bands.low * elapsed) % 4096;
+    this.analysis = {
+      timestamp, intervalMs: elapsed * 1000,
+      rawBands: raw, bandGains,
+      waveformAvailable,
+      rms: active ? Math.sqrt(wavePower) : null,
+      peak: waveformAvailable ? wavePeak : null,
+      clippedFraction: waveformAvailable ? clippedSamples / this.floatTimeDomainData.length : null,
+      dcOffset,
+      signalThresholdRms: Math.sqrt(MIN_WAVE_POWER),
+      kickEnergy, kickFlux: flux, kickThreshold, kickDecision,
+      refractoryRemainingMs: Math.max(0, 160 - (timestamp - this.lastKickHitTimestamp)),
+    };
     this.levels = Object.freeze({
       ...bands,
       music,

@@ -138,7 +138,7 @@ test("timing helpers clamp BPM, compute beat intervals, and recover stale schedu
   assert.equal(advanceLookaheadCursor(10.1, 10.0), 10.1);
   assert.equal(advanceLookaheadCursor(9.0, 10.0), 10.02);
   assert.equal(advanceLookaheadCursor(NaN, 10.0), 10.02);
-  assert.equal(DEBUG_SYNTH_PRESETS.length, 7);
+  assert.equal(DEBUG_SYNTH_PRESETS.length, 8);
 });
 
 test("debug signal generator runs silent by default, supports all presets, monitoring, one-shots, and cleans up on stop", async (t) => {
@@ -229,4 +229,70 @@ test("debug signal generator runs silent by default, supports all presets, monit
   generator.stop();
   assert.equal(generator.getState().running, false);
   assert.ok(states.length > 0);
+});
+
+test("silence preset schedules no voices and stop cancels a pending connection without stopping another source", async (t) => {
+  const prevAudioContext = globalThis.AudioContext;
+  let resolvers = [];
+  let createdContext = null;
+  let mode = "running";
+  globalThis.AudioContext = function MockAudioContext() {
+    const ctx = createFakeAudioContext();
+    ctx.state = mode;
+    ctx.resume = () =>
+      mode === "suspended"
+        ? new Promise((resolve) => {
+            resolvers.push(resolve);
+          })
+        : Promise.resolve();
+    createdContext = ctx;
+    return ctx;
+  };
+  const flushResumes = () => {
+    const pending = resolvers;
+    resolvers = [];
+    for (const resolve of pending) resolve();
+  };
+  t.after(() => {
+    globalThis.AudioContext = prevAudioContext;
+  });
+
+  const controller = new RhythmController();
+  const generator = createDebugSignalGenerator({
+    rhythmController: controller,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+
+  // Digital Silence connects cleanly with no oscillator voices.
+  assert.equal(await generator.start("silence"), true);
+  assert.equal(createdContext.nodes.filter((n) => n.kind === "oscillator").length, 0);
+  generator.stop();
+
+  // Stopping while connectNodeSource() is resuming cancels the pending synth session.
+  mode = "suspended";
+  const pending = generator.start("kick-pulse");
+  generator.stop();
+  mode = "running";
+  createdContext.state = "running";
+  flushResumes();
+  assert.equal(await pending, false);
+  assert.equal(controller.status, "idle");
+  assert.equal(controller.sourceType, "off");
+
+  // If another source takes over while pending, generator.stop() leaves the new source active.
+  mode = "suspended";
+  const replaced = generator.start("kick-pulse");
+  const takeover = controller.connectNodeSource(
+    (ctx) => ({ outputNode: ctx.createGain(), cleanup() {} }),
+    { sourceType: "external-test" },
+  );
+  generator.stop();
+  mode = "running";
+  createdContext.state = "running";
+  flushResumes();
+  assert.equal(await replaced, false);
+  assert.equal(await takeover, true);
+  assert.equal(controller.sourceType, "external-test");
+  controller.stop();
 });

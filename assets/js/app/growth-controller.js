@@ -6,6 +6,7 @@ import {
 import { renderModelTechnicalInfo } from "./controls-controller.js";
 import { PATTERNS } from "../models/neural-growth/patterns.js";
 import { createGrowthVitalityHud } from "../ui/growth-vitality-hud.js";
+import { createAudioDebugPanel } from "../ui/audio-debug-panel.js";
 import { rhythmController } from "../core/rhythm-controller.js";
 import { drawPhotoCover } from "../models/neural-growth/photo-guide.js";
 import { BRUSH_PATTERNS, hasPatternScale, shouldSeedDormantBrush } from "../models/neural-growth/brush-patterns.js";
@@ -119,6 +120,7 @@ export function createGrowthController({
   setStatus,
   withExclusiveCompute,
   onParameterChange,
+  getAudioDebugState = () => ({}),
 }) {
   let busy = false;
   let pointerId = null;
@@ -140,6 +142,11 @@ export function createGrowthController({
     panel: elements.growthDiagnostics,
     getModel: activeModel,
     render: () => render({ forceAnalysis: true }),
+    toggleButton: elements.toggleGrowthDiagnostics,
+  });
+  const audioDebug = createAudioDebugPanel({
+    panel: elements.growthAudioDebug,
+    getState: () => ({ ...getAudioDebugState(), active: Boolean(activeModel()) }),
     rhythmController,
   });
 
@@ -490,6 +497,9 @@ export function createGrowthController({
     if (disposed) return;
     vitalityHud.update();
     const model = activeModel();
+    if (elements.growthDebugDock) elements.growthDebugDock.hidden = !model;
+    if (elements.openGrowthDebug) elements.openGrowthDebug.hidden = !model;
+    audioDebug.update();
     elements.growthTools.hidden = !model;
     if (elements.growthPhotoTools) elements.growthPhotoTools.hidden = !model;
     if (elements.growthPhotoUpload)
@@ -1284,8 +1294,16 @@ export function createGrowthController({
         timestamp,
         parameters,
         enabled && getView() === "lab",
+        rhythmController.lastBeat,
       );
   }
+
+  if (elements.openGrowthDebug) listen(elements.openGrowthDebug, "click", () => {
+    if (!activeModel()) return;
+    elements.growthAudioDebug.open = true;
+    elements.growthDebugDock.scrollIntoView({ block: "start", behavior: "instant" });
+    audioDebug.update();
+  });
 
   listen(document, "keydown", (e) => {
     if (e.key === "Shift" && canvasFocused && elements.canvas) {
@@ -1330,6 +1348,7 @@ export function createGrowthController({
       photoRequest?.abort();
       commonsSearchRequest?.abort();
       vitalityHud.dispose();
+      audioDebug.dispose();
       listeners.forEach((remove) => remove());
     },
   };
