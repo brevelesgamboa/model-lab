@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { access, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +65,26 @@ for (const relative of [
   "licenses/neural-growth-Apache-2.0.txt",
 ])
   await access(path.join(root, relative));
+const embeddingRoot = path.join(root, "assets/embeddings/neural-resynthesis");
+const embeddingManifest = JSON.parse(
+  await readFile(path.join(embeddingRoot, "manifest.json"), "utf8"),
+);
+let embeddingBytes = 0;
+for (const entry of embeddingManifest.presets) {
+  if (!/^[a-z-]+\.f32$/.test(entry.path))
+    throw new Error("Unsafe bundled embedding path.");
+  const data = await readFile(path.join(embeddingRoot, entry.path));
+  if (
+    data.byteLength !== 77 * 768 * 4 ||
+    data.byteLength !== entry.bytes ||
+    createHash("sha256").update(data).digest("hex") !== entry.sha256
+  )
+    throw new Error(`Bundled embedding integrity failed: ${entry.id}`);
+  embeddingBytes += data.byteLength;
+}
+if (embeddingManifest.presets.length !== 4 || embeddingBytes !== 946176)
+  throw new Error("Expected exactly four bundled float32 embeddings.");
+await access(path.join(embeddingRoot, "NOTICE.md"));
 await verifyModelAssets(root);
 console.log(
   "Source syntax, imports, DOM bindings, runtimes, and model integrity: PASS",

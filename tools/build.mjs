@@ -29,6 +29,7 @@ for (const relative of [
   "assets/css",
   "assets/js",
   "assets/studies/neural-resynthesis",
+  "assets/embeddings/neural-resynthesis",
 ]) {
   await cp(path.join(root, relative), path.join(destination, relative), {
     recursive: true,

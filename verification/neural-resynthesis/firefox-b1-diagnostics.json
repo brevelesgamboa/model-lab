@@ -1,0 +1,1883 @@
+{
+  "capturedAt": "2026-12-22T07:07:26.205Z",
+  "browser": "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+  "backend": "WEBGPU / VAE ROUND-TRIP",
+  "packId": "simian-lcm-dreamshaper-v7-vae-b1",
+  "fallbackReason": "",
+  "profile": "vae_roundtrip",
+  "verboseLogging": true,
+  "deviceOwner": "onnxruntime-web",
+  "ortLogs": [
+    {
+      "level": "error",
+      "message": "const workgroup_size_y: u32 = 8;"
+    },
+    {
+      "level": "error",
+      "message": "const workgroup_size_z: u32 = 1;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(0) var<storage, read> x: array<vec4<f32>>;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(1) var<storage, read> w: array<vec4<f32>>;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(2) var<storage, read> bias: array<vec4<f32>>;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(3) var<storage, read_write> result: array<vec4<f32>>;"
+    },
+    {
+      "level": "error",
+      "message": "struct Uniforms {"
+    },
+    {
+      "level": "error",
+      "message": "  x_shape: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  x_stride: vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  w_shape: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  w_stride: vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  result_shape: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  result_stride: vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  dim_a_outer: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  dim_b_outer: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  dim_inner: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  pads: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  strides: vec2<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  dilations: vec2<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  logical_dispatch_x: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  logical_dispatch_y: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  logical_dispatch_z: u32"
+    },
+    {
+      "level": "error",
+      "message": "};"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(4) var<uniform> uniforms: Uniforms;"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "alias x_value_t = vec4<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "alias x_indices_t = vec4<u32>;"
+    },
+    {
+      "level": "error",
+      "message": "alias x_element_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias w_value_t = vec4<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "alias w_indices_t = vec4<u32>;"
+    },
+    {
+      "level": "error",
+      "message": "alias bias_value_t = vec4<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "alias bias_indices_t = u32;"
+    },
+    {
+      "level": "error",
+      "message": "alias bias_element_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias result_indices_t = vec4<u32>;"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "fn getIndexFromCoords3D(coords : vec3<i32>, shape : vec3<i32>) -> i32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return dot(coords, vec3<i32>(shape.y * shape.z, shape.z, 1));"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn getIndexFromCoords4D(coords : vec4<i32>, shape : vec4<i32>) -> i32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return dot(coords, vec4<i32>(shape.y * shape.z * shape.w, shape.z * shape.w, shape.w, 1));"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn getOutputIndexFromCoords(coords : vec4<i32>) -> i32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return dot(coords, vec4<i32>(i32(uniforms.result_stride.x), i32(uniforms.result_stride.y), i32(uniforms.result_stride.z), 1));"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn setOutputAtIndex(flatIndex : i32, value : vec4<x_element_t>) {"
+    },
+    {
+      "level": "error",
+      "message": "  result[flatIndex] = vec4<x_element_t>(value);"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn setOutputAtCoords(d0 : i32, d1 : i32, d2 : i32, d3 : i32, value : vec4<x_element_t>){"
+    },
+    {
+      "level": "error",
+      "message": "  let flatIndex = getOutputIndexFromCoords(vec4<i32>(d0, d1, d2, d3));"
+    },
+    {
+      "level": "error",
+      "message": "  setOutputAtIndex(flatIndex, value);"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn getBiasByOutputCoords(coords : vec4<i32>) -> bias_value_t {"
+    },
+    {
+      "level": "error",
+      "message": "  return bias[coords.w];"
+    },
+    {
+      "level": "error",
+      "message": "}fn mm_readA(batch : i32, row : i32, colIn : i32) -> vec4<x_element_t> {"
+    },
+    {
+      "level": "error",
+      "message": "let col = colIn * 4;"
+    },
+    {
+      "level": "error",
+      "message": "let inChannels = i32(uniforms.w_shape[2]);"
+    },
+    {
+      "level": "error",
+      "message": "let outWidth = i32(uniforms.result_shape[2]);"
+    },
+    {
+      "level": "error",
+      "message": "let outRow = row / outWidth;"
+    },
+    {
+      "level": "error",
+      "message": " let outCol = row % outWidth;"
+    },
+    {
+      "level": "error",
+      "message": "let WRow = col / (i32(uniforms.w_shape[1]) * inChannels);"
+    },
+    {
+      "level": "error",
+      "message": "let WCol = col / inChannels % i32(uniforms.w_shape[1]);"
+    },
+    {
+      "level": "error",
+      "message": "let xRow = outRow * i32(uniforms.strides[0]) + i32(uniforms.dilations[0]) * WRow - i32(uniforms.pads[0]);"
+    },
+    {
+      "level": "error",
+      "message": "let xCol = outCol * i32(uniforms.strides[1]) + i32(uniforms.dilations[1]) * WCol - i32(uniforms.pads[1]);"
+    },
+    {
+      "level": "error",
+      "message": "let xCh = col % inChannels;"
+    },
+    {
+      "level": "error",
+      "message": "var resData = vec4<x_element_t>(0.0);"
+    },
+    {
+      "level": "error",
+      "message": " // The bounds checking is always needed since we use it to pad zero for"
+    },
+    {
+      "level": "error",
+      "message": "// the \" same \" padding type."
+    },
+    {
+      "level": "error",
+      "message": "if (xRow >= 0 && xRow < i32(uniforms.x_shape[1]) && xCol >= 0 && xCol < i32(uniforms.x_shape[2])) {"
+    },
+    {
+      "level": "error",
+      "message": "  let coord = vec4<i32>(batch, xRow, xCol, xCh / 4);"
+    },
+    {
+      "level": "error",
+      "message": "  let xIndex = getIndexFromCoords4D(coord, vec4<i32>(uniforms.x_shape));"
+    },
+    {
+      "level": "error",
+      "message": "  resData = x[xIndex];"
+    },
+    {
+      "level": "error",
+      "message": " }"
+    },
+    {
+      "level": "error",
+      "message": "return resData;}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "fn mm_readB(batch : i32, row : i32, colIn : i32) -> vec4<x_element_t> {"
+    },
+    {
+      "level": "error",
+      "message": "return w[row * i32(uniforms.w_shape[3])  + colIn];"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "fn mm_write(batch : i32, row : i32, colIn : i32, valueIn : vec4<x_element_t>) {"
+    },
+    {
+      "level": "error",
+      "message": "  let col = colIn * 4;"
+    },
+    {
+      "level": "error",
+      "message": "  if(row < i32(uniforms.dim_a_outer) && col < i32(uniforms.dim_b_outer)) {"
+    },
+    {
+      "level": "error",
+      "message": "    var value = valueIn;"
+    },
+    {
+      "level": "error",
+      "message": "    let outWidth =  i32(uniforms.result_shape[2]) ;"
+    },
+    {
+      "level": "error",
+      "message": "    let coords = vec4<i32>(batch, row / outWidth, row % outWidth, col / 4);"
+    },
+    {
+      "level": "error",
+      "message": "    value = value + getBiasByOutputCoords(coords);"
+    },
+    {
+      "level": "error",
+      "message": "    "
+    },
+    {
+      "level": "error",
+      "message": "    setOutputAtCoords(coords[0], coords[1], coords[2], coords[3], value);"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "var<workgroup> mm_Asub: array<array<vec4<x_element_t>, 8>, 32>;"
+    },
+    {
+      "level": "error",
+      "message": "var<workgroup> mm_Bsub: array<array<vec4<x_element_t>, 8>, 32>;"
+    },
+    {
+      "level": "error",
+      "message": "const rowPerThread = 4;"
+    },
+    {
+      "level": "error",
+      "message": "const colPerThread = 4;"
+    },
+    {
+      "level": "error",
+      "message": "const innerElementSize = 4;"
+    },
+    {
+      "level": "error",
+      "message": "const tileInner = 32;"
+    },
+    {
+      "level": "error",
+      "message": "@compute @workgroup_size(workgroup_size_x, workgroup_size_y, workgroup_size_z)"
+    },
+    {
+      "level": "error",
+      "message": "fn main(@builtin(global_invocation_id) global_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(workgroup_id) workgroup_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(local_invocation_index) local_idx : u32,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(local_invocation_id) local_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(num_workgroups) num_workgroups : vec3<u32>) {"
+    },
+    {
+      "level": "error",
+      "message": "  let workgroup_idx = workgroup_id.z * num_workgroups[0] * num_workgroups[1] + workgroup_id.y * num_workgroups[0] + workgroup_id.x;"
+    },
+    {
+      "level": "error",
+      "message": "  let global_idx = workgroup_idx * (workgroup_size_x * workgroup_size_y * workgroup_size_z) + local_idx;"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id_z = workgroup_idx / (uniforms.logical_dispatch_x * uniforms.logical_dispatch_y);"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id_y = (workgroup_idx % (uniforms.logical_dispatch_x * uniforms.logical_dispatch_y)) / uniforms.logical_dispatch_x;"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id_x = (workgroup_idx % (uniforms.logical_dispatch_x * uniforms.logical_dispatch_y)) % uniforms.logical_dispatch_x;"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id = vec3u(logical_workgroup_id_x, logical_workgroup_id_y, logical_workgroup_id_z);"
+    },
+    {
+      "level": "error",
+      "message": "  const workgroupSize = vec3u(workgroup_size_x, workgroup_size_y, workgroup_size_z);"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_global_id = logical_workgroup_id * workgroupSize + local_id;"
+    },
+    {
+      "level": "error",
+      "message": "  let localRow = i32(local_id.y);"
+    },
+    {
+      "level": "error",
+      "message": "  let tileRow = localRow * rowPerThread;"
+    },
+    {
+      "level": "error",
+      "message": "  let tileCol = i32(local_id.x);"
+    },
+    {
+      "level": "error",
+      "message": "  let globalRow = i32(logical_global_id.y) * rowPerThread;"
+    },
+    {
+      "level": "error",
+      "message": "  let globalCol = i32(logical_global_id.x);"
+    },
+    {
+      "level": "error",
+      "message": "  let globalRowStart = i32(logical_workgroup_id.y) * 32;"
+    },
+    {
+      "level": "error",
+      "message": "  let globalColStart = i32(logical_workgroup_id.x) * 32;"
+    },
+    {
+      "level": "error",
+      "message": "  var acc: array<vec4<x_element_t>, rowPerThread>;"
+    },
+    {
+      "level": "error",
+      "message": "  let num_tiles = (uniforms.dim_inner - 1) / tileInner + 1;"
+    },
+    {
+      "level": "error",
+      "message": "  var kStart = 0;"
+    },
+    {
+      "level": "error",
+      "message": "  let batch = i32(logical_global_id.z);"
+    },
+    {
+      "level": "error",
+      "message": "  let tileRowB = localRow * 4;"
+    },
+    {
+      "level": "error",
+      "message": "  for (var t = 0; t < i32(num_tiles); t = t + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "    for (var innerRow = 0; innerRow < rowPerThread; innerRow = innerRow + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "      let inputRow = tileRow + innerRow;"
+    },
+    {
+      "level": "error",
+      "message": "      let inputCol = tileCol;"
+    },
+    {
+      "level": "error",
+      "message": "      mm_Asub[inputRow][inputCol] = mm_readA(batch, globalRow + innerRow, kStart / innerElementSize + inputCol);"
+    },
+    {
+      "level": "error",
+      "message": "    }"
+    },
+    {
+      "level": "error",
+      "message": "    for (var innerRow = 0; innerRow < 4; innerRow = innerRow + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "      let inputRow = tileRowB + innerRow;"
+    },
+    {
+      "level": "error",
+      "message": "      let inputCol = tileCol;"
+    },
+    {
+      "level": "error",
+      "message": "     mm_Bsub[inputRow][inputCol] = mm_readB(batch, kStart + inputRow, globalCol);"
+    },
+    {
+      "level": "error",
+      "message": "    }"
+    },
+    {
+      "level": "error",
+      "message": "    kStart = kStart + tileInner;"
+    },
+    {
+      "level": "error",
+      "message": "    workgroupBarrier();"
+    },
+    {
+      "level": "error",
+      "message": "    for (var k = 0; k < tileInner / innerElementSize; k = k + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "      let BCached0 = mm_Bsub[k * innerElementSize][tileCol];"
+    },
+    {
+      "level": "error",
+      "message": "      let BCached1 = mm_Bsub[k * innerElementSize + 1][tileCol];"
+    },
+    {
+      "level": "error",
+      "message": "      let BCached2 = mm_Bsub[k * innerElementSize + 2][tileCol];"
+    },
+    {
+      "level": "error",
+      "message": "      let BCached3 = mm_Bsub[k * innerElementSize + 3][tileCol];"
+    },
+    {
+      "level": "error",
+      "message": "      for (var i = 0; i < rowPerThread; i = i + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "        let ACached = mm_Asub[tileRow + i][k];"
+    },
+    {
+      "level": "error",
+      "message": "        acc[i] = BCached0 * ACached.x + acc[i];"
+    },
+    {
+      "level": "error",
+      "message": "        acc[i] = BCached1 * ACached.y + acc[i];"
+    },
+    {
+      "level": "error",
+      "message": "        acc[i] = BCached2 * ACached.z + acc[i];"
+    },
+    {
+      "level": "error",
+      "message": "        acc[i] = BCached3 * ACached.w + acc[i];"
+    },
+    {
+      "level": "error",
+      "message": "      }"
+    },
+    {
+      "level": "error",
+      "message": "    }"
+    },
+    {
+      "level": "error",
+      "message": "    workgroupBarrier();"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "  for (var innerRow = 0; innerRow < rowPerThread; innerRow = innerRow + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "    mm_write(batch, globalRow + innerRow, globalCol, acc[innerRow]);"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "=== WebGPU Shader code [Conv2dMM, Key=\"Conv2dMM[ActivationKind: 0;ActivationParams: 0;ActivationParams: 0.922852;|1|4,1,1,1,1,32,32,32,4,]:8,8,1:3:1|1|1|4|2|2|1|1|1:2;4|2;4|2;1:2;4\"] End ==="
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.116999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"Add[E00]:3:1:2;|2;:2;\" (363, 363, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.117998 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"Transpose[0-3-1-2]:16,16,1:3:1:0;2:\" (16384, 8, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.118999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"ComputeChannelScaleShift[4|32]:256,1,1:1::2;3|0;1|0;1:1;3\" (32, 1, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.118999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"InstanceNorm:3:1:2;3|1;3:2;3\" (363, 363, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.119999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"Mul[V]:3:1:2;|0;:2;:4|4|3\" (363, 363, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.119999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"Add[V]:3:1:2;|0;:2;:4|4|3\" (363, 363, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.120999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"QuickGelu:3:1|1:2;:\" (363, 363, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.120999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"Transpose[0-2-3-1]:16,16,1:3:1:0;2:\" (8, 16384, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.120999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"Conv2dMM[ActivationKind: 0;ActivationParams: 0;ActivationParams: 0;|1|1,0,1,0,1,32,32,8,1,]:8,8,1:3:1|1|1|4|2|2|1|1|1:0;4|0;4|0;1:0;4\" (1, 8192, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.121998 [V:onnxruntime:Default, program_manager.cc:130 Build] "
+    },
+    {
+      "level": "error",
+      "message": "=== WebGPU Shader code [Conv2dMM, Key=\"Conv2dMM[ActivationKind: 0;ActivationParams: 0;ActivationParams: 0;|1|1,0,1,0,1,32,32,8,1,]:8,8,1:3:1|1|1|4|2|2|1|1|1:0;4|0;4|0;1:0;4\"] Start ==="
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "const workgroup_size_x: u32 = 8;"
+    },
+    {
+      "level": "error",
+      "message": "const workgroup_size_y: u32 = 8;"
+    },
+    {
+      "level": "error",
+      "message": "const workgroup_size_z: u32 = 1;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(0) var<storage, read> x: array<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(1) var<storage, read> w: array<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(2) var<storage, read> bias: array<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(3) var<storage, read_write> result: array<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "struct Uniforms {"
+    },
+    {
+      "level": "error",
+      "message": "  x_shape: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  x_stride: vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  w_shape: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  w_stride: vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  result_shape: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  result_stride: vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  dim_a_outer: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  dim_b_outer: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  dim_inner: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  pads: vec4<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  strides: vec2<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  dilations: vec2<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  logical_dispatch_x: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  logical_dispatch_y: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  logical_dispatch_z: u32"
+    },
+    {
+      "level": "error",
+      "message": "};"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(4) var<uniform> uniforms: Uniforms;"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "alias x_value_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias x_indices_t = vec4<u32>;"
+    },
+    {
+      "level": "error",
+      "message": "alias x_element_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias w_value_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias w_indices_t = vec4<u32>;"
+    },
+    {
+      "level": "error",
+      "message": "alias bias_value_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias bias_indices_t = u32;"
+    },
+    {
+      "level": "error",
+      "message": "alias bias_element_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias result_indices_t = vec4<u32>;"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "fn getIndexFromCoords3D(coords : vec3<i32>, shape : vec3<i32>) -> i32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return dot(coords, vec3<i32>(shape.y * shape.z, shape.z, 1));"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn getIndexFromCoords4D(coords : vec4<i32>, shape : vec4<i32>) -> i32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return dot(coords, vec4<i32>(shape.y * shape.z * shape.w, shape.z * shape.w, shape.w, 1));"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn getOutputIndexFromCoords(coords : vec4<i32>) -> i32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return dot(coords, vec4<i32>(i32(uniforms.result_stride.x), i32(uniforms.result_stride.y), i32(uniforms.result_stride.z), 1));"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn setOutputAtIndex(flatIndex : i32, value : x_element_t) {"
+    },
+    {
+      "level": "error",
+      "message": "  result[flatIndex] = x_element_t(value);"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn setOutputAtCoords(d0 : i32, d1 : i32, d2 : i32, d3 : i32, value : x_element_t){"
+    },
+    {
+      "level": "error",
+      "message": "  let flatIndex = getOutputIndexFromCoords(vec4<i32>(d0, d1, d2, d3));"
+    },
+    {
+      "level": "error",
+      "message": "  setOutputAtIndex(flatIndex, value);"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn getBiasByOutputCoords(coords : vec4<i32>) -> bias_value_t {"
+    },
+    {
+      "level": "error",
+      "message": "  return bias[coords.w];"
+    },
+    {
+      "level": "error",
+      "message": "}fn mm_readA(batch : i32, row : i32, colIn : i32) -> x_element_t {"
+    },
+    {
+      "level": "error",
+      "message": "let col = colIn * 1;"
+    },
+    {
+      "level": "error",
+      "message": "let inChannels = i32(uniforms.w_shape[2]);"
+    },
+    {
+      "level": "error",
+      "message": "let outWidth = i32(uniforms.result_shape[2]);"
+    },
+    {
+      "level": "error",
+      "message": "let outRow = row / outWidth;"
+    },
+    {
+      "level": "error",
+      "message": " let outCol = row % outWidth;"
+    },
+    {
+      "level": "error",
+      "message": "let WRow = col / (i32(uniforms.w_shape[1]) * inChannels);"
+    },
+    {
+      "level": "error",
+      "message": "let WCol = col / inChannels % i32(uniforms.w_shape[1]);"
+    },
+    {
+      "level": "error",
+      "message": "let xRow = outRow * i32(uniforms.strides[0]) + i32(uniforms.dilations[0]) * WRow - i32(uniforms.pads[0]);"
+    },
+    {
+      "level": "error",
+      "message": "let xCol = outCol * i32(uniforms.strides[1]) + i32(uniforms.dilations[1]) * WCol - i32(uniforms.pads[1]);"
+    },
+    {
+      "level": "error",
+      "message": "let xCh = col % inChannels;"
+    },
+    {
+      "level": "error",
+      "message": "var resData = x_element_t(0.0);"
+    },
+    {
+      "level": "error",
+      "message": " // The bounds checking is always needed since we use it to pad zero for"
+    },
+    {
+      "level": "error",
+      "message": "// the \" same \" padding type."
+    },
+    {
+      "level": "error",
+      "message": "if (xRow >= 0 && xRow < i32(uniforms.x_shape[1]) && xCol >= 0 && xCol < i32(uniforms.x_shape[2])) {"
+    },
+    {
+      "level": "error",
+      "message": "  let coord = vec4<i32>(batch, xRow, xCol, xCh / 1);"
+    },
+    {
+      "level": "error",
+      "message": "  let xIndex = getIndexFromCoords4D(coord, vec4<i32>(uniforms.x_shape));"
+    },
+    {
+      "level": "error",
+      "message": "  resData = x[xIndex];}"
+    },
+    {
+      "level": "error",
+      "message": "return resData;}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "fn mm_readB(batch : i32, row : i32, colIn : i32) -> x_element_t {"
+    },
+    {
+      "level": "error",
+      "message": "let col = colIn * 1;"
+    },
+    {
+      "level": "error",
+      "message": "if(row < i32(uniforms.dim_inner) && col < i32(uniforms.dim_b_outer)) {"
+    },
+    {
+      "level": "error",
+      "message": "  return w[row * i32(uniforms.w_shape[3]) + colIn];"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "return x_element_t(0.0);"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "fn mm_write(batch : i32, row : i32, colIn : i32, valueIn : x_element_t) {"
+    },
+    {
+      "level": "error",
+      "message": "  let col = colIn * 1;"
+    },
+    {
+      "level": "error",
+      "message": "  if(row < i32(uniforms.dim_a_outer) && col < i32(uniforms.dim_b_outer)) {"
+    },
+    {
+      "level": "error",
+      "message": "    var value = valueIn;"
+    },
+    {
+      "level": "error",
+      "message": "    let outWidth =  i32(uniforms.result_shape[2]) ;"
+    },
+    {
+      "level": "error",
+      "message": "    let coords = vec4<i32>(batch, row / outWidth, row % outWidth, col / 1);"
+    },
+    {
+      "level": "error",
+      "message": "    value = value + getBiasByOutputCoords(coords);"
+    },
+    {
+      "level": "error",
+      "message": "    "
+    },
+    {
+      "level": "error",
+      "message": "    setOutputAtCoords(coords[0], coords[1], coords[2], coords[3], value);"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "var<workgroup> mm_Asub: array<array<x_element_t, 8>, 32>;"
+    },
+    {
+      "level": "error",
+      "message": "var<workgroup> mm_Bsub: array<array<x_element_t, 32>, 8>;"
+    },
+    {
+      "level": "error",
+      "message": "const rowPerThread = 4;"
+    },
+    {
+      "level": "error",
+      "message": "const colPerThread = 4;"
+    },
+    {
+      "level": "error",
+      "message": "const tileInner = 8;"
+    },
+    {
+      "level": "error",
+      "message": "@compute @workgroup_size(workgroup_size_x, workgroup_size_y, workgroup_size_z)"
+    },
+    {
+      "level": "error",
+      "message": "fn main(@builtin(global_invocation_id) global_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(workgroup_id) workgroup_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(local_invocation_index) local_idx : u32,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(local_invocation_id) local_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(num_workgroups) num_workgroups : vec3<u32>) {"
+    },
+    {
+      "level": "error",
+      "message": "  let workgroup_idx = workgroup_id.z * num_workgroups[0] * num_workgroups[1] + workgroup_id.y * num_workgroups[0] + workgroup_id.x;"
+    },
+    {
+      "level": "error",
+      "message": "  let global_idx = workgroup_idx * (workgroup_size_x * workgroup_size_y * workgroup_size_z) + local_idx;"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id_z = workgroup_idx / (uniforms.logical_dispatch_x * uniforms.logical_dispatch_y);"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id_y = (workgroup_idx % (uniforms.logical_dispatch_x * uniforms.logical_dispatch_y)) / uniforms.logical_dispatch_x;"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id_x = (workgroup_idx % (uniforms.logical_dispatch_x * uniforms.logical_dispatch_y)) % uniforms.logical_dispatch_x;"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_workgroup_id = vec3u(logical_workgroup_id_x, logical_workgroup_id_y, logical_workgroup_id_z);"
+    },
+    {
+      "level": "error",
+      "message": "  const workgroupSize = vec3u(workgroup_size_x, workgroup_size_y, workgroup_size_z);"
+    },
+    {
+      "level": "error",
+      "message": "  let logical_global_id = logical_workgroup_id * workgroupSize + local_id;"
+    },
+    {
+      "level": "error",
+      "message": " let batch = i32(logical_global_id.z);"
+    },
+    {
+      "level": "error",
+      "message": " let num_tiles = (uniforms.dim_inner - 1) / tileInner + 1;"
+    },
+    {
+      "level": "error",
+      "message": " var kStart = 0;"
+    },
+    {
+      "level": "error",
+      "message": " var acc: array<array<x_element_t, colPerThread>, rowPerThread>;"
+    },
+    {
+      "level": "error",
+      "message": "let tileRow = i32(local_id.y) * rowPerThread;"
+    },
+    {
+      "level": "error",
+      "message": "let tileCol = i32(local_id.x) * colPerThread;"
+    },
+    {
+      "level": "error",
+      "message": "let globalRow = i32(logical_global_id.y) * rowPerThread;"
+    },
+    {
+      "level": "error",
+      "message": "let globalCol = i32(logical_global_id.x) * colPerThread;"
+    },
+    {
+      "level": "error",
+      "message": "let globalRowStart = i32(logical_workgroup_id.y) * 32;"
+    },
+    {
+      "level": "error",
+      "message": "let globalColStart = i32(logical_workgroup_id.x) * 32;"
+    },
+    {
+      "level": "error",
+      "message": "let tileRowA = i32(local_id.y) * 4;"
+    },
+    {
+      "level": "error",
+      "message": "let tileColA = i32(local_id.x) * 1;"
+    },
+    {
+      "level": "error",
+      "message": "let tileRowB = i32(local_id.y) * 1;"
+    },
+    {
+      "level": "error",
+      "message": "for (var t = 0; t < i32(num_tiles); t = t + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "  for (var innerRow = 0; innerRow < i32(4); innerRow = innerRow + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "    for (var innerCol = 0; innerCol < i32(1); innerCol = innerCol + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "      let inputRow = tileRowA + innerRow;"
+    },
+    {
+      "level": "error",
+      "message": "      let inputCol = tileColA + innerCol;"
+    },
+    {
+      "level": "error",
+      "message": "      mm_Asub[inputRow][inputCol] = mm_readA(batch, globalRowStart + inputRow, kStart + inputCol);"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "    }"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "  for (var innerRow = 0; innerRow < i32(1); innerRow = innerRow + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "    for (var innerCol = 0; innerCol < i32(colPerThread); innerCol = innerCol + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "      let inputRow = tileRowB + innerRow;"
+    },
+    {
+      "level": "error",
+      "message": "      let inputCol = tileCol + innerCol;"
+    },
+    {
+      "level": "error",
+      "message": "           mm_Bsub[inputRow][inputCol] = mm_readB(batch, kStart + inputRow, globalColStart + inputCol);"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "     }"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "  kStart = kStart + tileInner;"
+    },
+    {
+      "level": "error",
+      "message": "  workgroupBarrier();"
+    },
+    {
+      "level": "error",
+      "message": "var BCached: array<x_element_t, colPerThread>;"
+    },
+    {
+      "level": "error",
+      "message": "  for (var k = 0; k < tileInner; k = k + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "    for (var inner = 0; inner < i32(colPerThread); inner = inner + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "      BCached[inner] = mm_Bsub[k][tileCol + inner];"
+    },
+    {
+      "level": "error",
+      "message": "    }"
+    },
+    {
+      "level": "error",
+      "message": "    for (var innerRow = 0; innerRow < i32(rowPerThread); innerRow = innerRow + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "      let ACached = mm_Asub[tileRow + innerRow][k];"
+    },
+    {
+      "level": "error",
+      "message": "      for (var innerCol = 0; innerCol < i32(colPerThread); innerCol = innerCol + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "        acc[innerRow][innerCol] = acc[innerRow][innerCol] + ACached * BCached[innerCol];"
+    },
+    {
+      "level": "error",
+      "message": "      }"
+    },
+    {
+      "level": "error",
+      "message": "    }"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "  workgroupBarrier();"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "for (var innerRow = 0; innerRow < i32(rowPerThread); innerRow = innerRow + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "  for (var innerCol = 0; innerCol < i32(colPerThread); innerCol = innerCol + 1) {"
+    },
+    {
+      "level": "error",
+      "message": "    mm_write(batch, globalRow + innerRow, globalCol + innerCol, acc[innerRow][innerCol]);"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "=== WebGPU Shader code [Conv2dMM, Key=\"Conv2dMM[ActivationKind: 0;ActivationParams: 0;ActivationParams: 0;|1|1,0,1,0,1,32,32,8,1,]:8,8,1:3:1|1|1|4|2|2|1|1|1:0;4|0;4|0;1:0;4\"] End ==="
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.150999 [I:onnxruntime:neural-resynthesis:vae_decoder, webgpu_context.cc:296 Run] Starting program \"Transpose[0-3-1-2]:16,16,1:1:1:0;2:\" (16384, 1, 1)"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:22.151999 [V:onnxruntime:Default, program_manager.cc:130 Build] "
+    },
+    {
+      "level": "error",
+      "message": "=== WebGPU Shader code [Transpose, Key=\"Transpose[0-3-1-2]:16,16,1:1:1:0;2:\"] Start ==="
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "const workgroup_size_x: u32 = 16;"
+    },
+    {
+      "level": "error",
+      "message": "const workgroup_size_y: u32 = 16;"
+    },
+    {
+      "level": "error",
+      "message": "const workgroup_size_z: u32 = 1;"
+    },
+    {
+      "level": "error",
+      "message": "const tile_size: u32 = 16;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(0) var<storage, read> a: array<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(1) var<storage, read_write> output: array<f32>;"
+    },
+    {
+      "level": "error",
+      "message": "struct Uniforms {"
+    },
+    {
+      "level": "error",
+      "message": "  a_shape: vec2<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  a_stride: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  output_shape: vec2<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "  output_stride: u32,"
+    },
+    {
+      "level": "error",
+      "message": "  output_size: u32"
+    },
+    {
+      "level": "error",
+      "message": "};"
+    },
+    {
+      "level": "error",
+      "message": "@group(0) @binding(2) var<uniform> uniforms: Uniforms;"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "alias a_indices_t = vec2<u32>;"
+    },
+    {
+      "level": "error",
+      "message": "fn i2o_a(indices : a_indices_t)->u32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return indices[0] * uniforms.a_stride + indices[1];"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn get_a_by_indices(indices_fnarg: a_indices_t)->f32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return a[i2o_a(indices_fnarg)];"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "alias output_value_t = f32;"
+    },
+    {
+      "level": "error",
+      "message": "alias output_indices_t = vec2<u32>;"
+    },
+    {
+      "level": "error",
+      "message": "fn i2o_output(indices : output_indices_t)->u32 {"
+    },
+    {
+      "level": "error",
+      "message": "  return indices[0] * uniforms.output_stride + indices[1];"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": "fn set_output_by_indices(indices: output_indices_t, value: output_value_t) {"
+    },
+    {
+      "level": "error",
+      "message": "  output[i2o_output(indices)]=value;"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "var<workgroup> tile : array<array<output_value_t, tile_size + 1>, tile_size>;"
+    },
+    {
+      "level": "error",
+      "message": "@compute @workgroup_size(workgroup_size_x, workgroup_size_y, workgroup_size_z)"
+    },
+    {
+      "level": "error",
+      "message": "fn main(@builtin(global_invocation_id) global_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(workgroup_id) workgroup_id : vec3<u32>,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(local_invocation_index) local_idx : u32,"
+    },
+    {
+      "level": "error",
+      "message": "        @builtin(local_invocation_id) local_id : vec3<u32>) {"
+    },
+    {
+      "level": "error",
+      "message": "  let global_idx = global_id.x;"
+    },
+    {
+      "level": "error",
+      "message": "  let workgroup_idx = workgroup_id.x;"
+    },
+    {
+      "level": "error",
+      "message": "  let stride = (uniforms.output_shape[1] - 1) / tile_size + 1;"
+    },
+    {
+      "level": "error",
+      "message": "  let workgroup_id_x = workgroup_idx % stride;"
+    },
+    {
+      "level": "error",
+      "message": "  let workgroup_id_y = workgroup_idx / stride;"
+    },
+    {
+      "level": "error",
+      "message": "  let input_col = workgroup_id_y * tile_size + local_id.x;"
+    },
+    {
+      "level": "error",
+      "message": "  let input_row = workgroup_id_x * tile_size + local_id.y;"
+    },
+    {
+      "level": "error",
+      "message": "  if (input_row < uniforms.a_shape[0] && input_col < uniforms.a_shape[1]) {"
+    },
+    {
+      "level": "error",
+      "message": "    tile[local_id.y][local_id.x] = get_a_by_indices(a_indices_t(input_row, input_col));"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "  workgroupBarrier();"
+    },
+    {
+      "level": "error",
+      "message": "  let output_col = workgroup_id_x * tile_size + local_id.x;"
+    },
+    {
+      "level": "error",
+      "message": "  let output_row = workgroup_id_y * tile_size + local_id.y;"
+    },
+    {
+      "level": "error",
+      "message": "  if (output_row < uniforms.output_shape[0] && output_col < uniforms.output_shape[1]) {"
+    },
+    {
+      "level": "error",
+      "message": "    set_output_by_indices(output_indices_t(output_row, output_col), tile[local_id.x][local_id.y]);"
+    },
+    {
+      "level": "error",
+      "message": "  }"
+    },
+    {
+      "level": "error",
+      "message": "}"
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "=== WebGPU Shader code [Transpose, Key=\"Transpose[0-3-1-2]:16,16,1:1:1:0;2:\"] End ==="
+    },
+    {
+      "level": "error",
+      "message": ""
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:25.849998 [I:onnxruntime:Default, webgpu_context.cc:105 operator()] WebGPU device lost (2): Device was destroyed."
+    }
+  ],
+  "placementLogs": [
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:15.071999 [I:onnxruntime:neural-resynthesis:vae_encoder, inference_session.cc:732 TraceSessionOptions] Session Options {  execution_mode:0 execution_order:DEFAULT enable_profiling:0 optimized_model_filepath:\"\" enable_mem_pattern:0 enable_mem_reuse:1 enable_cpu_mem_arena:0 profile_file_prefix: session_logid:neural-resynthesis:vae_encoder session_log_severity_level:0 session_log_verbosity_level:1 max_num_graph_transformation_steps:10 graph_optimization_level:4 intra_op_param:OrtThreadPoolParams { thread_pool_size: 0 auto_set_affinity: 0 allow_spinning: 1 spin_duration_us: -1 spin_backoff_max: 1 dynamic_block_base_: 0 stack_size: 0 affinity_str:  set_denormal_as_zero: 0 } inter_op_param:OrtThreadPoolParams { thread_pool_size: 0 auto_set_affinity: 0 allow_spinning: 1 spin_duration_us: -1 spin_backoff_max: 1 dynamic_block_base_: 0 stack_size: 0 affinity_str:  set_denormal_as_zero: 0 } use_per_session_threads:0 thread_pool_allow_spinning:1 use_deterministic_compute:0 ep_selection_policy:0 config_options: {   ep.webgpuexecutionprovider.validationMode: full  session.use_ort_model_bytes_directly: 1  session.disable_cpu_ep_fallback: 1 } }"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:15.376999 [I:onnxruntime:neural-resynthesis:vae_encoder, graph_transformer.cc:15 Apply] GraphTransformer TransposeOptimizer_CPUExecutionProvider modified: 0 with status: OK"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:15.398999 [I:onnxruntime:neural-resynthesis:vae_encoder, graph_transformer.cc:15 Apply] GraphTransformer MemcpyTransformer modified: 0 with status: OK"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:15.399999 [V:onnxruntime:neural-resynthesis:vae_encoder, session_state.cc:1350 VerifyEachNodeIsAssignedToAnEp]  All nodes placed on [WebGpuExecutionProvider]. Number of nodes: 252"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:19.530998 [I:onnxruntime:neural-resynthesis:vae_decoder, inference_session.cc:732 TraceSessionOptions] Session Options {  execution_mode:0 execution_order:DEFAULT enable_profiling:0 optimized_model_filepath:\"\" enable_mem_pattern:0 enable_mem_reuse:1 enable_cpu_mem_arena:0 profile_file_prefix: session_logid:neural-resynthesis:vae_decoder session_log_severity_level:0 session_log_verbosity_level:1 max_num_graph_transformation_steps:10 graph_optimization_level:4 intra_op_param:OrtThreadPoolParams { thread_pool_size: 0 auto_set_affinity: 0 allow_spinning: 1 spin_duration_us: -1 spin_backoff_max: 1 dynamic_block_base_: 0 stack_size: 0 affinity_str:  set_denormal_as_zero: 0 } inter_op_param:OrtThreadPoolParams { thread_pool_size: 0 auto_set_affinity: 0 allow_spinning: 1 spin_duration_us: -1 spin_backoff_max: 1 dynamic_block_base_: 0 stack_size: 0 affinity_str:  set_denormal_as_zero: 0 } use_per_session_threads:0 thread_pool_allow_spinning:1 use_deterministic_compute:0 ep_selection_policy:0 config_options: {   ep.webgpuexecutionprovider.validationMode: full  session.use_ort_model_bytes_directly: 1  session.disable_cpu_ep_fallback: 1 } }"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:19.769998 [I:onnxruntime:neural-resynthesis:vae_decoder, graph_transformer.cc:15 Apply] GraphTransformer TransposeOptimizer_CPUExecutionProvider modified: 0 with status: OK"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:19.796999 [I:onnxruntime:neural-resynthesis:vae_decoder, graph_transformer.cc:15 Apply] GraphTransformer MemcpyTransformer modified: 0 with status: OK"
+    },
+    {
+      "level": "error",
+      "message": "2026-12-21 23:07:19.797998 [V:onnxruntime:neural-resynthesis:vae_decoder, session_state.cc:1350 VerifyEachNodeIsAssignedToAnEp]  All nodes placed on [WebGpuExecutionProvider]. Number of nodes: 330"
+    }
+  ],
+  "uncapturedErrors": [],
+  "deviceLost": null,
+  "failure": null,
+  "adapter": {
+    "vendor": "",
+    "architecture": "",
+    "description": "",
+    "shaderF16": true,
+    "features": [
+      "depth-clip-control",
+      "depth32float-stencil8",
+      "texture-compression-bc",
+      "texture-compression-bc-sliced-3d",
+      "timestamp-query",
+      "indirect-first-instance",
+      "shader-f16",
+      "rg11b10ufloat-renderable",
+      "bgra8unorm-storage",
+      "float32-filterable",
+      "float32-blendable",
+      "dual-source-blending",
+      "clip-distances",
+      "core-features-and-limits"
+    ],
+    "maxBufferSize": 2147483644,
+    "maxStorageBufferBindingSize": 2147483644
+  },
+  "contracts": {
+    "encoder": {
+      "inputs": [
+        {
+          "name": "sample",
+          "dtype": "float32",
+          "dims": [
+            1,
+            3,
+            512,
+            512
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent_sample",
+          "dtype": "float32",
+          "dims": [
+            1,
+            4,
+            64,
+            64
+          ]
+        }
+      ],
+      "imageRange": "minus-one-to-one",
+      "transform": {
+        "kind": "simian-posterior-mean-v1",
+        "sourceSHA256": "f90150f8c77f4d7087939b1cbb74cc0fbcc2997b02559e750776cec0e210be52",
+        "derivedSHA256": "7e2952f35e5f6a74d8e210f08c5c9e6e1951cd5780a62ec5ccbc941ecb7ff611",
+        "sourceBytes": 136775724,
+        "derivedBytes": 136775707
+      }
+    },
+    "decoder": {
+      "inputs": [
+        {
+          "name": "latent_sample",
+          "dtype": "float32",
+          "dims": [
+            1,
+            4,
+            64,
+            64
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "sample",
+          "dtype": "float32",
+          "dims": [
+            1,
+            3,
+            512,
+            512
+          ]
+        }
+      ],
+      "imageRange": "minus-one-to-one"
+    }
+  },
+  "scaling": {
+    "encoder": {
+      "factor": 0.18215,
+      "output": "raw",
+      "representation": "posterior-mean"
+    },
+    "decoder": {
+      "factor": 0.18215,
+      "input": "raw"
+    }
+  },
+  "sessions": {
+    "vae_encoder": {
+      "inputMetadata": [
+        {
+          "name": "sample",
+          "isTensor": true,
+          "type": "float32",
+          "shape": [
+            1,
+            3,
+            512,
+            512
+          ]
+        }
+      ],
+      "outputMetadata": [
+        {
+          "name": "latent_sample",
+          "isTensor": true,
+          "type": "float32",
+          "shape": [
+            1,
+            4,
+            64,
+            64
+          ]
+        }
+      ]
+    },
+    "vae_decoder": {
+      "inputMetadata": [
+        {
+          "name": "latent_sample",
+          "isTensor": true,
+          "type": "float32",
+          "shape": [
+            1,
+            4,
+            64,
+            64
+          ]
+        }
+      ],
+      "outputMetadata": [
+        {
+          "name": "sample",
+          "isTensor": true,
+          "type": "float32",
+          "shape": [
+            1,
+            3,
+            512,
+            512
+          ]
+        }
+      ]
+    }
+  },
+  "events": [
+    {
+      "atMs": 166,
+      "pass": 1,
+      "phase": "loading-session",
+      "role": "vae_encoder",
+      "requestId": 2
+    },
+    {
+      "atMs": 6730,
+      "pass": 1,
+      "phase": "session-create",
+      "role": "vae_encoder",
+      "requestId": 2
+    },
+    {
+      "atMs": 7692,
+      "pass": 1,
+      "phase": "running",
+      "role": "vae_encoder",
+      "requestId": 2
+    },
+    {
+      "atMs": 10027,
+      "pass": 1,
+      "phase": "releasing-session",
+      "role": "vae_encoder",
+      "requestId": 2
+    },
+    {
+      "atMs": 10114,
+      "pass": 1,
+      "phase": "loading-session",
+      "role": "vae_decoder",
+      "requestId": 2
+    },
+    {
+      "atMs": 11452,
+      "pass": 1,
+      "phase": "session-create",
+      "role": "vae_decoder",
+      "requestId": 2
+    },
+    {
+      "atMs": 12164,
+      "pass": 1,
+      "phase": "running",
+      "role": "vae_decoder",
+      "requestId": 2
+    },
+    {
+      "atMs": 17807,
+      "pass": 1,
+      "phase": "releasing-session",
+      "role": "vae_decoder",
+      "requestId": 2
+    }
+  ],
+  "timings": {
+    "initializeMs": 126,
+    "passesMs": [
+      17756
+    ],
+    "releaseMs": 2
+  },
+  "metrics": {
+    "reference": "Original working crop; display-only HUD excluded",
+    "passes": [
+      {
+        "pass": 1,
+        "mse": 9.906751844618055,
+        "psnrDb": 38.171490764322215,
+        "originalRescue": 0,
+        "hudOverlay": "off"
+      }
+    ]
+  },
+  "failedNeuralAttempt": null
+}

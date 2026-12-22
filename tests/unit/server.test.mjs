@@ -24,6 +24,7 @@ test("static server serves public assets and rejects private and encoded paths",
   for (const target of [
     "/LICENSE",
     "/assets/studies/neural-resynthesis/NOTICE.md",
+    "/assets/embeddings/neural-resynthesis/NOTICE.md",
   ]) {
     const licenseResponse = await fetch(base + target);
     assert.equal(licenseResponse.status, 200, target);
@@ -54,6 +55,11 @@ test("static server serves public assets and rejects private and encoded paths",
   );
   assert.equal(sceneResponse.status, 200);
   assert.equal(sceneResponse.headers.get("content-type"), "image/svg+xml");
+  const embedding = await fetch(
+    base + "/assets/embeddings/neural-resynthesis/empty-prompt.f32",
+  );
+  assert.equal(embedding.status, 200);
+  assert.equal((await embedding.arrayBuffer()).byteLength, 77 * 768 * 4);
   const pyResponse = await fetch(
     base + "/assets/downloads/train_texture_nca.py",
   );

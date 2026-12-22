@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "conditioningContractId": "sd15-clip-vit-l14-dreamshaper8-lcm-a310400-f32-v1",
+  "purpose": "Bundled conditioning for Milestone B2; VAE Round-Trip does not consume embeddings.",
+  "source": {
+    "repository": "skillsafeai/dreamshaper-8-lcm-onnx-webgpu",
+    "commitSHA": "a310400909a293a7a937a54854910ed06469192b",
+    "artifacts": [
+      {
+        "repoPath": "text_encoder.onnx",
+        "bytes": 246275486,
+        "sha256": "43f7a91340052d59c370b842388a34d5c337fe7323b268ba8e7b55795a1ec6f5"
+      },
+      {
+        "repoPath": "tokenizer/vocab.json",
+        "bytes": 1059962,
+        "sha256": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"
+      },
+      {
+        "repoPath": "tokenizer/merges.txt",
+        "bytes": 524619,
+        "sha256": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+      }
+    ],
+    "converter": "skillsafeai",
+    "upstream": "Lykon/dreamshaper-8-lcm; Stable Diffusion 1.5 / OpenAI CLIP ViT-L/14",
+    "upstreamCommitSHA": "4645d8bc6a8e6b106d21606d63e8460cdad4f1a6",
+    "license": "CreativeML Open RAIL-M model ancestry; see NOTICE.md"
+  },
+  "generation": {
+    "tool": "tools/generate-resynthesis-embeddings.py",
+    "python": "3.11.18",
+    "packages": {
+      "numpy": "2.4.3",
+      "onnxruntime": "1.24.3",
+      "transformers": "4.57.3",
+      "tokenizers": "0.22.2",
+      "regex": "2026.12.19"
+    },
+    "provider": "CPUExecutionProvider (offline developer asset generation only)",
+    "threads": 1,
+    "graphOptimization": "ORT_DISABLE_ALL",
+    "output": "last_hidden_state (final CLIP hidden state; no pooled-output substitution)",
+    "encoderContract": {
+      "inputs": [
+        {
+          "name": "input_ids",
+          "dtype": "tensor(int64)",
+          "dimensions": [1, 77]
+        }
+      ],
+      "outputs": [
+        {
+          "name": "last_hidden_state",
+          "dtype": "tensor(float)",
+          "dimensions": [1, 77, 768]
+        }
+      ]
+    },
+    "tokenization": "CLIPTokenizer; BOS 49406; EOS/pad 49407; lower-case; truncate/pad to 77",
+    "network": "disabled; every model/tokenizer source is a checked local file"
+  },
+  "presets": [
+    {
+      "id": "neutral",
+      "label": "Neutral",
+      "prompt": "a detailed photograph, natural colors, balanced lighting",
+      "path": "neutral.f32",
+      "bytes": 236544,
+      "sha256": "d9d9ace3f2fa4cd368f5411a4f1744287b917ca1d7070a27a817de93983a57c7",
+      "dtype": "float32",
+      "byteOrder": "little-endian",
+      "dimensions": [1, 77, 768],
+      "inputIds": [
+        49406, 320, 12609, 8853, 267, 3288, 5389, 267, 15273, 5799, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407
+      ]
+    },
+    {
+      "id": "weathered-natural",
+      "label": "Weathered Natural",
+      "prompt": "weathered natural surfaces, organic texture, subtle imperfections, natural light",
+      "path": "weathered-natural.f32",
+      "bytes": 236544,
+      "sha256": "5009ab75389b84e7f1034c15431b41dcaa3a3febd3c8812e8a62e2a9f6a69b89",
+      "dtype": "float32",
+      "byteOrder": "little-endian",
+      "dimensions": [1, 77, 768],
+      "inputIds": [
+        49406, 598, 34091, 3288, 20746, 267, 5980, 16505, 267, 16536, 732, 6599,
+        1371, 267, 3288, 1395, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407
+      ]
+    },
+    {
+      "id": "micro-detail",
+      "label": "Micro-Detail",
+      "prompt": "fine intricate surface detail, crisp texture, high detail",
+      "path": "micro-detail.f32",
+      "bytes": 236544,
+      "sha256": "07de45e43ee0c302aa1905167bc6b95aeb410fa67dd0063b659b5c6d5c0aa5fb",
+      "dtype": "float32",
+      "byteOrder": "little-endian",
+      "dimensions": [1, 77, 768],
+      "inputIds": [
+        49406, 3797, 29616, 7744, 7657, 267, 15145, 16505, 267, 1400, 7657,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407
+      ]
+    },
+    {
+      "id": "empty-prompt",
+      "label": "Empty Prompt",
+      "prompt": "",
+      "path": "empty-prompt.f32",
+      "bytes": 236544,
+      "sha256": "62beb902cce96251eeae6ce8e162ff6466923fa2852b248214e3f9dcf30c0c1e",
+      "dtype": "float32",
+      "byteOrder": "little-endian",
+      "dimensions": [1, 77, 768],
+      "inputIds": [
+        49406, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407, 49407,
+        49407, 49407, 49407, 49407, 49407, 49407, 49407
+      ]
+    }
+  ]
+}

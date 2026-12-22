@@ -1,9 +1,51 @@
 const cancelled = () =>
   new DOMException("Neural operation cancelled.", "AbortError");
-export function strictWebGpuSessionOptions(externalData = []) {
+const SIMIAN_VAE_SOURCES = Object.freeze({
+  vae_encoder:
+    "f90150f8c77f4d7087939b1cbb74cc0fbcc2997b02559e750776cec0e210be52",
+  vae_decoder:
+    "0ea3df9f76ff9de5cea29106f246bf9b71297d418b013404f91dae5a0ddba98e",
+});
+export function strictWebGpuSessionOptions(
+  externalData = [],
+  device,
+  artifact,
+  { verboseLogging = false } = {},
+) {
+  // The verified Simian graphs have symbolic inputs. Specialize the existing
+  // B1 contract so ORT can fold their INT64 shape chains and constant attention
+  // zero biases before assigning live nodes to execution providers. Level-1
+  // transformers iterate, so ConstantFolding also runs after dimension override.
+  const fixedSimianVae =
+    Object.hasOwn(SIMIAN_VAE_SOURCES, artifact?.role ?? "") &&
+    artifact.source?.sha256 === SIMIAN_VAE_SOURCES[artifact.role];
+  const fullValidation = verboseLogging === true;
   return {
-    executionProviders: ["webgpu"],
+    executionProviders: [
+      device
+        ? {
+            name: "webgpu",
+            device,
+            ...(fullValidation ? { validationMode: "full" } : {}),
+          }
+        : fullValidation
+          ? { name: "webgpu", validationMode: "full" }
+          : "webgpu",
+    ],
     extra: { session: { disable_cpu_ep_fallback: "1" } },
+    ...(fixedSimianVae
+      ? {
+          freeDimensionOverrides: {
+            batch_size: 1,
+            num_channels: 3,
+            height: 512,
+            width: 512,
+            num_channels_latent: 4,
+            height_latent: 64,
+            width_latent: 64,
+          },
+        }
+      : {}),
     ...(externalData.length
       ? {
           externalData: externalData.map(({ path, data }) => {

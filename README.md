@@ -55,7 +55,7 @@ npm run test:browser
 
 ---
 
-## Neural Re-Synthesis · Milestone A
+## Neural Re-Synthesis · Milestone B1
 
 Select **Neural Re-Synthesis** in Lab. Geometry, Still Life, and Fine Lines are
 small original MIT-licensed SVG studies served locally; no weight download is
@@ -77,27 +77,64 @@ models cancels it and clears its source/history to release resources. PNG export
 inspection at its native processing dimensions. GIF, Saved Runs, and larger
 inference exports are disabled for this session-only mode.
 
-The **Weights** drawer validates local folders containing `resynthesis-pack.json`.
-The version-1 `sd15-lcm` schema requires `unet`, `vae_encoder`, and `vae_decoder`
-graph roles, with an optional `upscaler`; each graph declares its relative path
-and external-data sidecars. Exact bytes, SHA-256 checksums, and an immutable
-revision distinguish integrity-checked packs from visibly unverified imports.
-OPFS is preferred, with Cache API as an alternative; weights are streamed into
-one storage backend and partial transactions are removed on cancel/failure.
-Local imports validate declared files and checksums, **not** ONNX tensor/operator
-compatibility. Cache checksums are integrity checks, not publisher signatures.
+**Processing Mode** selects Shader Baseline or **VAE Round-Trip · WebGPU**.
+The latter always fits/pads the working input to **512 × 512**, then removes
+padding and restores its working aspect ratio. The percentage resolution
+control applies only to Shader Baseline. A VAE reconstructs the image; it does
+not denoise with a UNet or consume the Prior Preset embedding slot.
+**Full Denoise stays disabled until B2.**
 
-`createTargetPackTemplate()` in
-`assets/js/models/neural-resynthesis/pack-loader.js` describes the future
-`skillsafeai/dreamshaper-8-lcm-onnx-webgpu` UNet/decoder plus a compatible SD 1.5
-encoder, and optional `skillsafe-ai/adcsr-x4-onnx-webgpu`. Its revisions, URLs,
-sizes, and checksums are deliberately unset: these packs are not bundled,
-downloaded, or executable in A. Milestone B will validate the pack and add VAE
-Round-Trip / Full Denoise. Its isolated worker requires WebGPU and disables CPU
-EP fallback; ORT's required asyncify WASM support binary remains shipped.
-Existing TFJS/Inception, depth, and MI-GAN features keep their existing runtimes.
-Retired DigiFace/Dream saved runs retain their records/thumbnails and open this
-lab with defaults rather than replaying incompatible parameters.
+The **Weights** drawer downloads the explicitly requested, pinned
+`SimianLuo/LCM_Dreamshaper_v7` encoder/decoder pair (334,869,412 bytes), or imports
+a local folder with `resynthesis-pack.json`. The shipped v2 manifest is
+`assets/js/models/neural-resynthesis/packs/lcm-dreamshaper-v7.json`. Every graph,
+sidecar or typed resource has its own repository, full commit SHA, source path,
+byte count and checksum, distinct from the local cache path. Profiles reuse
+artifacts. OPFS is preferred; Cache API is the alternative. Content-addressed
+artifacts are shared across packs, and their owning backend is remembered.
+Cross-tab Web Locks serialize storage transactions where supported; browsers
+without Web Locks reject weight mutations rather than risk concurrent writes.
+Staging cleanup, replacement headroom checks, cancellation, and reference-aware
+removal preserve committed packs. Legacy v1 imports remain visible but cannot
+execute until revalidated as v2. Checksums verify integrity, not publisher identity.
+Actual session tensor names, dtypes and dimensions are checked separately on Run.
+
+The pinned encoder originally samples its posterior. A narrowly pinned,
+checksum-verified in-memory graph adaptation replaces its random-normal node
+with scalar zero, yielding the posterior mean; original cached bytes remain
+unchanged. Both B1 graphs use **raw latents**: factor `0.18215` is declared per
+artifact, with no extra multiplication/division for this same-repository pair.
+The later DreamShaper 8 decoder has different scaling ownership and is not used
+by B1. Encoder and decoder sessions load/run/release sequentially, on one
+validated WebGPU device. The isolated worker uses ORT 1.27 with CPU EP fallback
+disabled. Its asyncify WASM support binary remains necessary glue; no CPU/WASM
+neural fallback is available. Unsupported providers/contracts produce an explicit
+Shader Baseline fallback reason. User cancellation and stale replies do not.
+Session and worker release must finish before replacement allocation.
+
+Four real float32 `[1,77,768]` conditioning assets total **946,176 bytes** and
+reserve a zero-text B2 slot. Empty Prompt is the CLIP output for `""`, not zeros.
+They are not loaded or applied by VAE Round-Trip. Provenance, prompts, tokenizer
+IDs, source checksums and exact generator package versions are recorded in
+`assets/embeddings/neural-resynthesis/manifest.json` and `NOTICE.md`.
+`tools/generate-resynthesis-embeddings.py` accepts explicitly supplied, pinned
+local inputs; builds and CI never download or execute a text encoder.
+
+The Simian repository's MIT badge does not replace DreamShaper / Stable Diffusion
+Open RAIL-M ancestry restrictions; review the drawer notices and
+`THIRD_PARTY_NOTICES.md`. Real GPU support and visual fidelity require the
+[manual B1 smoke test](verification/neural-resynthesis/B1-SMOKE.md), tailored to
+AMD Rembrandt Radeon 660M/680M with Firefox. Headless CI uses mocked neural
+sessions and tests the Shader Baseline fallback; it does not certify real GPU
+inference. Existing TFJS/Inception, depth and MI-GAN runtime behavior is retained.
+Retired DigiFace/Dream records and thumbnails remain available and open this lab
+with safe defaults.
+
+B2 remains a separate gate: reverify DreamShaper 8 LCM source pins and file sizes,
+then implement its scheduler (`sigma_data=0.5`, `timestep_scaling=10`,
+`scaled_linear` betas `0.00085..0.012`, timesteps `[999,759,499,259]`, no guidance).
+Its optional int8 folder and mixed decoder require independent measurements;
+AdcSR is deferred. This implementation makes no Full Denoise performance claim.
 
 ## Project Structure
 

@@ -27,3 +27,20 @@ test("original study scenes retain their MIT notice and contain no remote resour
     );
   }
 });
+
+test("B1 model ancestry and conditioning notices distinguish runtime source licensing", async () => {
+  const notices = await read("THIRD_PARTY_NOTICES.md");
+  assert.match(notices, /Open RAIL-M/);
+  const pack = JSON.parse(
+    await read(
+      "assets/js/models/neural-resynthesis/packs/lcm-dreamshaper-v7.json",
+    ),
+  );
+  assert.equal(pack.provenance.repositoryLicenseBadge, "MIT");
+  assert.match(pack.provenance.restrictions, /does not replace upstream/);
+  const embedding = await read(
+    "assets/embeddings/neural-resynthesis/NOTICE.md",
+  );
+  assert.match(embedding, /RAIL/);
+  assert.match(embedding, /Empty Prompt|empty string|empty-prompt/);
+});

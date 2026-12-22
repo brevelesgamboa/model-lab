@@ -1,0 +1,115 @@
+{
+  "version": 2,
+  "engine": "sd15-lcm",
+  "id": "simian-lcm-dreamshaper-v7-vae-b1",
+  "label": "LCM DreamShaper v7 \u00b7 VAE Round-Trip",
+  "provenance": {
+    "converter": "ONNX export distributed by SimianLuo/LCM_Dreamshaper_v7 (Hugging Face ONNX export PR #11)",
+    "repositoryLicenseBadge": "MIT",
+    "upstreamAncestry": [
+      "digiplay/DreamShaper_7",
+      "Stable Diffusion 1.5 / DreamShaper ancestry"
+    ],
+    "restrictions": "The repository MIT badge does not replace upstream model restrictions. DreamShaper / Stable Diffusion ancestry carries CreativeML Open RAIL-M use restrictions; review the pinned model card and upstream license before use.",
+    "notices": [
+      {
+        "label": "Pinned converter model card",
+        "url": "https://huggingface.co/SimianLuo/LCM_Dreamshaper_v7/blob/a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5/README.md"
+      },
+      {
+        "label": "Upstream DreamShaper 7 model card / restrictions",
+        "url": "https://huggingface.co/digiplay/DreamShaper_7"
+      },
+      {
+        "label": "CreativeML Open RAIL-M license",
+        "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/LICENSE"
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "id": "vae_encoder",
+      "kind": "graph",
+      "role": "vae_encoder",
+      "path": "vae_encoder/model.onnx",
+      "source": {
+        "repository": "SimianLuo/LCM_Dreamshaper_v7",
+        "commitSHA": "a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5",
+        "repoPath": "vae_encoder/model.onnx",
+        "bytes": 136775724,
+        "sha256": "f90150f8c77f4d7087939b1cbb74cc0fbcc2997b02559e750776cec0e210be52"
+      },
+      "contract": {
+        "inputs": [
+          {
+            "name": "sample",
+            "dtype": "float32",
+            "dims": [1, 3, 512, 512]
+          }
+        ],
+        "outputs": [
+          {
+            "name": "latent_sample",
+            "dtype": "float32",
+            "dims": [1, 4, 64, 64]
+          }
+        ],
+        "imageRange": "minus-one-to-one",
+        "transform": {
+          "kind": "simian-posterior-mean-v1",
+          "sourceSHA256": "f90150f8c77f4d7087939b1cbb74cc0fbcc2997b02559e750776cec0e210be52",
+          "derivedSHA256": "7e2952f35e5f6a74d8e210f08c5c9e6e1951cd5780a62ec5ccbc941ecb7ff611",
+          "sourceBytes": 136775724,
+          "derivedBytes": 136775707
+        }
+      },
+      "scaling": {
+        "factor": 0.18215,
+        "output": "raw",
+        "representation": "posterior-mean"
+      }
+    },
+    {
+      "id": "vae_decoder",
+      "kind": "graph",
+      "role": "vae_decoder",
+      "path": "vae_decoder/model.onnx",
+      "source": {
+        "repository": "SimianLuo/LCM_Dreamshaper_v7",
+        "commitSHA": "a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5",
+        "repoPath": "vae_decoder/model.onnx",
+        "bytes": 198093688,
+        "sha256": "0ea3df9f76ff9de5cea29106f246bf9b71297d418b013404f91dae5a0ddba98e"
+      },
+      "contract": {
+        "inputs": [
+          {
+            "name": "latent_sample",
+            "dtype": "float32",
+            "dims": [1, 4, 64, 64]
+          }
+        ],
+        "outputs": [
+          {
+            "name": "sample",
+            "dtype": "float32",
+            "dims": [1, 3, 512, 512]
+          }
+        ],
+        "imageRange": "minus-one-to-one"
+      },
+      "scaling": {
+        "factor": 0.18215,
+        "input": "raw"
+      }
+    }
+  ],
+  "profiles": {
+    "vae_roundtrip": {
+      "artifacts": {
+        "vae_encoder": "vae_encoder",
+        "vae_decoder": "vae_decoder"
+      }
+    }
+  }
+}

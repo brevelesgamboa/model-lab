@@ -117,6 +117,8 @@ let fpsWindowStartedAt = performance.now();
 let lastLiveResizeAt = 0;
 let lastControlUiAt = 0;
 let currentView = "lab";
+let resynthesisReleasePending = false;
+let resynthesisReleaseError = null;
 let panelVisibility = readPanelVisibility();
 let qualityMode = readQualityMode();
 let qualityProfile = resolveQuality(qualityMode, capabilities);
@@ -211,6 +213,7 @@ const resynthesisController = createResynthesisController({
   getModel: () => currentModel,
   getParameters: () => currentParameters,
   getView: () => currentView,
+  isBusy: () => resynthesisReleasePending,
   render: renderCurrentFrame,
   setStatus,
 });
@@ -421,7 +424,7 @@ function acceptRenderedFrame({
     ? "MODEL ERROR"
     : processing
       ? model.id === "neural-resynthesis"
-        ? "SHADER BASELINE"
+        ? model.processingLabel || "SHADER BASELINE"
         : "PROCESSING"
       : result?.status === "waiting"
         ? model.state
@@ -480,12 +483,13 @@ function openCheckpointInLab(record) {
   modelParameterState.set("neural-growth", deepClone(next));
   growth.onParameterChange("pattern", patternId);
   navigate("lab");
-  if (selectModel("neural-growth")) {
+  Promise.resolve(selectModel("neural-growth")).then((selected) => {
+    if (!selected) return;
     setAnimation(true, { log: false });
-  }
-  setStatus(
-    `${record.name || record.checkpoint?.name || "Custom NCA"} opened in Lab`,
-  );
+    setStatus(
+      `${record.name || record.checkpoint?.name || "Custom NCA"} opened in Lab`,
+    );
+  });
   return patternId;
 }
 
@@ -1158,7 +1162,19 @@ function refreshModelOptions(preferredId = currentModel?.id) {
   if (selected) elements.modelSelect.value = selected.id;
 }
 
-function selectModel(modelId, { log = true, preserveTime = false } = {}) {
+function selectModel(
+  modelId,
+  { log = true, preserveTime = false, releasedModel = null } = {},
+) {
+  if (resynthesisReleasePending) {
+    elements.modelSelect.value = currentModel.id;
+    setStatus(
+      resynthesisReleaseError
+        ? `Neural worker release unconfirmed: ${resynthesisReleaseError}. Reload before allocating another model.`
+        : "WAITING FOR NEURAL WORKER RELEASE",
+    );
+    return false;
+  }
   if (gifEncoding || hqRendering || playback.isSuspended()) {
     setStatus("WAIT FOR THE CURRENT COMPUTATION");
     return false;
@@ -1170,8 +1186,50 @@ function selectModel(modelId, { log = true, preserveTime = false } = {}) {
     return false;
   }
 
+  // Other routes keep their synchronous switch path. This mode owns an
+  // asynchronous worker/device lifetime and must finish it before replacement.
+  if (
+    currentModel?.id === "neural-resynthesis" &&
+    releasedModel !== currentModel
+  ) {
+    const outgoing = currentModel;
+    resynthesisReleasePending = true;
+    elements.modelSelect.disabled = true;
+    elements.advancedControls.inert = true;
+    elements.resynthesisTools.inert = true;
+    resynthesisController.update();
+    setStatus("WAITING FOR NEURAL WORKER RELEASE");
+    return Promise.resolve()
+      .then(() => outgoing.deactivate())
+      .then(() => {
+        resynthesisReleasePending = false;
+        elements.modelSelect.disabled = false;
+        elements.advancedControls.inert = false;
+        elements.resynthesisTools.inert = false;
+        return selectModel(modelId, {
+          log,
+          preserveTime,
+          releasedModel: outgoing,
+        });
+      })
+      .catch((error) => {
+        // Keep the switch blocked when device release could not be confirmed.
+        const message = error?.message || String(error);
+        resynthesisReleaseError = message;
+        elements.modelSelect.value = outgoing.id;
+        elements.renderState.textContent = "RELEASE UNCONFIRMED";
+        elements.renderState.classList.remove("is-processing");
+        terminal("NEURAL RELEASE", message, "warning");
+        setStatus(
+          `Neural worker release unconfirmed: ${message}. Reload before allocating another model.`,
+        );
+        return false;
+      });
+  }
+
   if (currentModel) {
-    if (currentModel.deactivate) currentModel.deactivate();
+    if (currentModel !== releasedModel && currentModel.deactivate)
+      currentModel.deactivate();
     else currentModel.cancel?.();
     modelParameterState.set(currentModel.id, deepClone(currentParameters));
     modelLfoState.set(currentModel.id, deepClone(currentLfoState));
@@ -1818,8 +1876,14 @@ function navigate(view, updateHash = true) {
   return navigation.navigate(view, updateHash);
 }
 
-function restoreRun(record) {
-  if (gifEncoding || hqRendering || playback.isSuspended()) return;
+async function restoreRun(record) {
+  if (
+    resynthesisReleasePending ||
+    gifEncoding ||
+    hqRendering ||
+    playback.isSuspended()
+  )
+    return;
   if (["digiface-vae", "inception-dream"].includes(record?.modelId)) {
     const replacement = registry.get("neural-resynthesis");
     const safeParameters = defaultParameters(replacement);
@@ -1834,7 +1898,7 @@ function restoreRun(record) {
     modelLfoState.set(replacement.id, safeLfoState);
     restoreAudioMatrix(replacement.id, {});
     setAnimation(false, { log: false });
-    selectModel(replacement.id, { log: false });
+    if (!(await selectModel(replacement.id, { log: false }))) return;
     navigate("lab");
     const message =
       "This retired model now opens Neural Re-Synthesis with safe defaults. Your saved image and record are preserved.";
@@ -1853,7 +1917,8 @@ function restoreRun(record) {
   }
   if (record.qualityMode)
     applyQuality(record.qualityMode, { render: false, log: false });
-  selectModel(record.modelId, { log: false, preserveTime: true });
+  if (!(await selectModel(record.modelId, { log: false, preserveTime: true })))
+    return;
   currentParameters = sanitizedStoredParameters(
     currentModel,
     record.parameters || record.effectiveParameters,
@@ -1919,15 +1984,24 @@ function attachEvents() {
 
   elements.brandHome.addEventListener("click", () => navigate("lab"));
   document.getElementById("reset-parameters").addEventListener("click", () => {
-    if (gifEncoding || hqRendering || playback.isSuspended()) return;
+    if (
+      resynthesisReleasePending ||
+      gifEncoding ||
+      hqRendering ||
+      playback.isSuspended()
+    )
+      return;
     currentParameters = defaultParameters(currentModel);
     currentLfoState = defaultLfoState(currentModel);
     modelParameterState.set(currentModel.id, deepClone(currentParameters));
     modelLfoState.set(currentModel.id, deepClone(currentLfoState));
     restoreAudioMatrix(currentModel.id, {});
     // selectModel uses the original state application and render path.
-    selectModel(currentModel.id, { log: false, preserveTime: true });
-    setStatus("Parameters reset");
+    Promise.resolve(
+      selectModel(currentModel.id, { log: false, preserveTime: true }),
+    ).then((selected) => {
+      if (selected) setStatus("Parameters reset");
+    });
   });
   elements.navItems.forEach((button) =>
     button.addEventListener("click", (event) => {

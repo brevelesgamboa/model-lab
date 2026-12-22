@@ -95,8 +95,32 @@ gl-bench procedural vector drawings under MIT; see their `NOTICE.md`. No
 external photos, fonts, or weights are embedded in them. Commons selections
 retain each result's attribution and source/license link in the session.
 
-Milestone A includes Shader Baseline and local pack integrity/storage tooling,
-not diffusion weights. The pack schema names prospective DreamShaper 8 LCM /
-SD 1.5 VAE and optional ADCSR components, but records no verified revisions,
-hashes, licenses, redistribution permission, or graph compatibility for them.
-Those must be established before enabling public downloads or neural execution.
+Milestone B1 optionally downloads the VAE encoder and decoder from
+[SimianLuo/LCM_Dreamshaper_v7](https://huggingface.co/SimianLuo/LCM_Dreamshaper_v7/tree/a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5),
+commit `a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5`. The two original ONNX files total
+334,869,412 bytes; exact source paths, sizes and SHA-256 values are recorded in
+`assets/js/models/neural-resynthesis/packs/lcm-dreamshaper-v7.json` and displayed
+in Weights. No VAE weights are bundled. The export is distributed by the SimianLuo
+repository (ONNX export PR #11); its repository badge says MIT. That badge does
+not supersede restrictions inherited through `digiplay/DreamShaper_7` and Stable
+Diffusion ancestry, including CreativeML Open RAIL-M use restrictions. Read the
+pinned converter card and linked upstream model card/license before using it.
+A pinned in-memory graph adaptation substitutes scalar-zero noise in the encoder
+to obtain a deterministic posterior mean. It is identified separately from the
+unaltered cached source file, with source and derived checksums in the manifest.
+This is application adaptation code, not a claim of upstream endorsement.
+
+Four bundled conditioning tensors are generated from the pinned
+`skillsafeai/dreamshaper-8-lcm-onnx-webgpu` CLIP export, commit
+`a310400909a293a7a937a54854910ed06469192b`, derived from
+`Lykon/dreamshaper-8-lcm` commit `4645d8bc6a8e6b106d21606d63e8460cdad4f1a6`
+and OpenAI CLIP / Stable Diffusion 1.5 ancestry. These assets inherit the model
+ancestry and applicable Open RAIL-M restrictions; they are not covered merely
+by this application's MIT source license. Their exact prompts, input tokens,
+source tokenizer and graph checksums, binary checksums, offline generator
+versions, and notices appear in
+`assets/embeddings/neural-resynthesis/manifest.json` and `NOTICE.md`.
+The real Empty Prompt tensor encodes the empty string. The 946,176 bytes of
+tensors reserve a future B2 conditioning slot and are not consumed by B1 VAE
+Round-Trip. No text encoder graph is bundled or automatically downloaded by
+normal builds/CI. Full Denoise, mixed decoder checks and AdcSR remain deferred.

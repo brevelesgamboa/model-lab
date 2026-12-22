@@ -169,7 +169,9 @@
 
                 <div id="growth-photo-tools" class="growth-photo-tools" hidden>
                   <div id="growth-photo-drop" class="growth-photo-drop">
-                    <label class="mini-button" for="growth-photo-upload">Upload Photo</label>
+                    <label class="mini-button" for="growth-photo-upload"
+                      >Upload Photo</label
+                    >
                     <input
                       id="growth-photo-upload"
                       class="visually-hidden"
@@ -179,42 +181,122 @@
                     />
                     <span>or drop PNG, JPG, WebP</span>
                   </div>
-                  <div id="growth-photo-loaded" class="growth-photo-loaded" hidden>
-                    <canvas id="growth-photo-thumbnail" width="64" height="64" aria-label="Loaded Photo Guide thumbnail"></canvas>
+                  <div
+                    id="growth-photo-loaded"
+                    class="growth-photo-loaded"
+                    hidden
+                  >
+                    <canvas
+                      id="growth-photo-thumbnail"
+                      width="64"
+                      height="64"
+                      aria-label="Loaded Photo Guide thumbnail"
+                    ></canvas>
                     <span id="growth-photo-meta"></span>
                   </div>
                   <div class="growth-photo-actions">
-                    <button id="growth-photo-reseed" class="mini-button" type="button" disabled>Re-seed Photo</button>
-                    <button id="growth-photo-clear" class="mini-button" type="button" disabled>Clear Photo</button>
+                    <button
+                      id="growth-photo-reseed"
+                      class="mini-button"
+                      type="button"
+                      disabled
+                    >
+                      Re-seed Photo
+                    </button>
+                    <button
+                      id="growth-photo-clear"
+                      class="mini-button"
+                      type="button"
+                      disabled
+                    >
+                      Clear Photo
+                    </button>
                   </div>
-                  <p id="growth-photo-status" class="field__help" role="status">Load a photo to guide living texture growth.</p>
+                  <p id="growth-photo-status" class="field__help" role="status">
+                    Load a photo to guide living texture growth.
+                  </p>
                   <details class="photo-guide-commons">
                     <summary>Browse Wikimedia Commons</summary>
-                    <form id="photo-guide-commons-form" class="photo-guide-commons-form">
+                    <form
+                      id="photo-guide-commons-form"
+                      class="photo-guide-commons-form"
+                    >
                       <label class="field photo-guide-commons-query">
                         <span>Search terms</span>
-                        <input id="photo-guide-commons-input" type="search" value="stained glass" placeholder="Search Wikimedia Commons" autocomplete="off" />
+                        <input
+                          id="photo-guide-commons-input"
+                          type="search"
+                          value="stained glass"
+                          placeholder="Search Wikimedia Commons"
+                          autocomplete="off"
+                        />
                       </label>
-                      <button id="photo-guide-commons-search" class="mini-button" type="submit">Search</button>
+                      <button
+                        id="photo-guide-commons-search"
+                        class="mini-button"
+                        type="submit"
+                      >
+                        Search
+                      </button>
                       <label class="field photo-guide-commons-license">
                         <span>License filter</span>
                         <select id="photo-guide-commons-license">
                           <option value="reusable">Reusable results</option>
-                          <option value="public-domain">Public domain / CC0</option>
+                          <option value="public-domain">
+                            Public domain / CC0
+                          </option>
                           <option value="cc-by">CC BY</option>
                           <option value="cc-by-sa">CC BY-SA</option>
                           <option value="all">Show all metadata</option>
                         </select>
                       </label>
                     </form>
-                    <div id="photo-guide-commons-queries" class="photo-guide-commons-queries" aria-label="Quick Commons searches">
-                      <button class="mini-button" type="button" data-photo-guide-query="stained glass">stained glass</button>
-                      <button class="mini-button" type="button" data-photo-guide-query="portrait">portrait</button>
-                      <button class="mini-button" type="button" data-photo-guide-query="botanical">botanical</button>
-                      <button class="mini-button" type="button" data-photo-guide-query="fractal">fractal</button>
+                    <div
+                      id="photo-guide-commons-queries"
+                      class="photo-guide-commons-queries"
+                      aria-label="Quick Commons searches"
+                    >
+                      <button
+                        class="mini-button"
+                        type="button"
+                        data-photo-guide-query="stained glass"
+                      >
+                        stained glass
+                      </button>
+                      <button
+                        class="mini-button"
+                        type="button"
+                        data-photo-guide-query="portrait"
+                      >
+                        portrait
+                      </button>
+                      <button
+                        class="mini-button"
+                        type="button"
+                        data-photo-guide-query="botanical"
+                      >
+                        botanical
+                      </button>
+                      <button
+                        class="mini-button"
+                        type="button"
+                        data-photo-guide-query="fractal"
+                      >
+                        fractal
+                      </button>
                     </div>
-                    <p id="photo-guide-commons-status" class="field__help" role="status">Search online, then check the source and license.</p>
-                    <div id="photo-guide-commons-results" class="photo-guide-commons-results" aria-label="Photo Guide Commons results"></div>
+                    <p
+                      id="photo-guide-commons-status"
+                      class="field__help"
+                      role="status"
+                    >
+                      Search online, then check the source and license.
+                    </p>
+                    <div
+                      id="photo-guide-commons-results"
+                      class="photo-guide-commons-results"
+                      aria-label="Photo Guide Commons results"
+                    ></div>
                   </details>
                 </div>
 
@@ -365,13 +447,26 @@
                     <div class="field">
                       <span class="field__label">Active Growth Pattern</span>
                       <div class="dome-nca-preset-row">
-                        <span id="dome-nca-preset-label" class="dome-nca-preset-label">Membrane Field</span>
-                        <button id="dome-browse-nca" class="mini-button mini-button--highlight" type="button">Browse Gallery…</button>
+                        <span
+                          id="dome-nca-preset-label"
+                          class="dome-nca-preset-label"
+                          >Membrane Field</span
+                        >
+                        <button
+                          id="dome-browse-nca"
+                          class="mini-button mini-button--highlight"
+                          type="button"
+                        >
+                          Browse Gallery…
+                        </button>
                       </div>
                     </div>
                     <label class="field" for="dome-nca-resolution">
                       <span class="field__label">NCA Grid</span>
-                      <select id="dome-nca-resolution" aria-label="NCA Grid Resolution">
+                      <select
+                        id="dome-nca-resolution"
+                        aria-label="NCA Grid Resolution"
+                      >
                         <option value="256">256 × 256</option>
                         <option value="128">128 × 128</option>
                       </select>
@@ -379,10 +474,26 @@
                     <label class="field" for="dome-nca-sheen">
                       <div class="field__header">
                         <span class="field__label">Bio-Sheen Opacity</span>
-                        <span id="dome-nca-sheen-val" class="control-value range-value control-val">0.65</span>
+                        <span
+                          id="dome-nca-sheen-val"
+                          class="control-value range-value control-val"
+                          >0.65</span
+                        >
                       </div>
-                      <input type="range" id="dome-nca-sheen" min="0" max="1" step="0.01" value="0.65" aria-label="Bio-Sheen Opacity">
-                      <div id="dome-nca-sheen-guidance" class="control-guidance" hidden>
+                      <input
+                        type="range"
+                        id="dome-nca-sheen"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value="0.65"
+                        aria-label="Bio-Sheen Opacity"
+                      />
+                      <div
+                        id="dome-nca-sheen-guidance"
+                        class="control-guidance"
+                        hidden
+                      >
                         <span class="control-guidance__tag"></span>
                         <span class="control-guidance__text"></span>
                       </div>
@@ -390,16 +501,42 @@
                     <label class="field" for="dome-photo-protection">
                       <div class="field__header">
                         <span class="field__label">Photo Core Protection</span>
-                        <span id="dome-photo-protection-val" class="control-value range-value control-val">0.65</span>
+                        <span
+                          id="dome-photo-protection-val"
+                          class="control-value range-value control-val"
+                          >0.65</span
+                        >
                       </div>
-                      <input type="range" id="dome-photo-protection" min="0" max="1" step="0.01" value="0.65" aria-label="Photo Core Protection">
-                      <div id="dome-photo-protection-guidance" class="control-guidance" hidden>
+                      <input
+                        type="range"
+                        id="dome-photo-protection"
+                        min="0"
+                        max="1"
+                        step="0.01"
+                        value="0.65"
+                        aria-label="Photo Core Protection"
+                      />
+                      <div
+                        id="dome-photo-protection-guidance"
+                        class="control-guidance"
+                        hidden
+                      >
                         <span class="control-guidance__tag"></span>
                         <span class="control-guidance__text"></span>
                       </div>
                     </label>
-                    <div class="cortical-tools__actions" hidden style="display: none;">
-                      <button id="dome-nca-reseed" class="mini-button" type="button">Reseed / Pulse</button>
+                    <div
+                      class="cortical-tools__actions"
+                      hidden
+                      style="display: none"
+                    >
+                      <button
+                        id="dome-nca-reseed"
+                        class="mini-button"
+                        type="button"
+                      >
+                        Reseed / Pulse
+                      </button>
                     </div>
                   </div>
                   <p
@@ -457,7 +594,8 @@
                     aria-live="polite"
                   ></p>
                   <p class="field__help">
-                    Drag or arrow keys to look · Scroll to dolly · Shift-drag to pan.
+                    Drag or arrow keys to look · Scroll to dolly · Shift-drag to
+                    pan.
                   </p>
                   <details id="model-cache-drawer" class="cortical-tools__help">
                     <summary>Dome settings · Local Model Cache</summary>
@@ -500,8 +638,11 @@
                   </div>
                   <p class="field__help">
                     Start with a study or a local image. Compare the progressive
-                    changes without a weight download.
+                    changes without a weight download. Select VAE Round-Trip for
+                    a fixed 512 × 512 WebGPU reconstruction after loading
+                    weights.
                   </p>
+                  <p id="resynthesis-mode-help" class="field__help"></p>
                   <div
                     class="resynthesis-studies"
                     role="group"
@@ -637,9 +778,44 @@
                       <span id="resynthesis-weight-badge">· Not loaded</span>
                     </summary>
                     <p class="field__help">
-                      Shader Baseline needs no weights. Local neural packs can
-                      be validated and cached; neural execution and public
-                      downloads arrive in Milestone B.
+                      Shader Baseline needs no weights. VAE Round-Trip requires
+                      WebGPU and a 334.9 MB pinned VAE pack. Downloads start
+                      only when requested. Full Denoise is pending B2.
+                    </p>
+                    <p class="field__help">
+                      SimianLuo ONNX export · repository badge MIT · DreamShaper
+                      / Stable Diffusion ancestry carries Open RAIL-M
+                      restrictions. Read the provenance and linked notices
+                      before use.
+                    </p>
+                    <select
+                      id="resynthesis-pack-select"
+                      aria-label="Cached weight pack"
+                      hidden
+                    ></select>
+                    <div class="resynthesis-actions">
+                      <button
+                        id="resynthesis-weight-download"
+                        type="button"
+                        class="mini-button"
+                      >
+                        Download VAE Pack · 335 MB
+                      </button>
+                      <button
+                        id="resynthesis-diagnostics"
+                        type="button"
+                        class="mini-button"
+                      >
+                        Export Diagnostics
+                      </button>
+                    </div>
+                    <div
+                      id="resynthesis-weight-provenance"
+                      class="field__help resynthesis-provenance"
+                    ></div>
+                    <p class="field__help">
+                      Local packs need a version 2 manifest with pinned sources,
+                      checksums and explicit tensor/scaling contracts.
                     </p>
                     <div class="resynthesis-actions">
                       <button
@@ -705,25 +881,25 @@
                 </div>
               </aside>
               <div class="output-column">
-              <section id="output-panel" class="panel output-panel">
-                <div class="output-stage">
-                  <div class="output-frame">
-                    <canvas
-                      id="output-canvas"
-                      width="512"
-                      height="512"
-                      aria-label="Model output"
-                    ></canvas>
-                    <canvas
-                      id="audio-visualizer-canvas"
-                      class="audio-visualizer-canvas"
-                      width="512"
-                      height="512"
-                      hidden
-                      aria-hidden="true"
-                    ></canvas>
+                <section id="output-panel" class="panel output-panel">
+                  <div class="output-stage">
+                    <div class="output-frame">
+                      <canvas
+                        id="output-canvas"
+                        width="512"
+                        height="512"
+                        aria-label="Model output"
+                      ></canvas>
+                      <canvas
+                        id="audio-visualizer-canvas"
+                        class="audio-visualizer-canvas"
+                        width="512"
+                        height="512"
+                        hidden
+                        aria-hidden="true"
+                      ></canvas>
+                    </div>
                   </div>
-                </div>
 
                   <div
                     id="resynthesis-filmstrip"
@@ -732,90 +908,152 @@
                     aria-label="Pass history"
                     hidden
                   ></div>
-                <div
-                  id="canvas-status-bar"
-                  class="canvas-status-bar"
-                  aria-label="Renderer status and capture controls"
-                >
-                  <div class="status-telemetry">
-                    <span id="live-fps" class="output-live-info"
-                      >0 FPS · 0.0 ms</span
-                    >
-                  </div>
-                  <span id="output-resolution" class="panel-code"
-                    >512 × 512</span
-                  >
-                  <div id="gif-progress" class="gif-progress" hidden>
-                    <span>ENCODING GIF</span>
-                    <progress
-                      id="gif-progress-bar"
-                      max="100"
-                      value="0"
-                    ></progress>
-                  </div>
                   <div
-                    id="render-state"
-                    class="render-state visually-hidden"
-                    hidden
+                    id="canvas-status-bar"
+                    class="canvas-status-bar"
+                    aria-label="Renderer status and capture controls"
                   >
-                    READY
+                    <div class="status-telemetry">
+                      <span id="live-fps" class="output-live-info"
+                        >0 FPS · 0.0 ms</span
+                      >
+                    </div>
+                    <span id="output-resolution" class="panel-code"
+                      >512 × 512</span
+                    >
+                    <div id="gif-progress" class="gif-progress" hidden>
+                      <span>ENCODING GIF</span>
+                      <progress
+                        id="gif-progress-bar"
+                        max="100"
+                        value="0"
+                      ></progress>
+                    </div>
+                    <div
+                      id="render-state"
+                      class="render-state visually-hidden"
+                      hidden
+                    >
+                      READY
+                    </div>
+                    <div class="output-actions">
+                      <button
+                        id="open-growth-debug"
+                        class="text-button"
+                        type="button"
+                        aria-controls="growth-audio-debug"
+                        hidden
+                      >
+                        DEBUG
+                      </button>
+                      <button
+                        id="toggle-animation"
+                        class="text-button"
+                        type="button"
+                      >
+                        CLOCK: OFF</button
+                      ><button
+                        id="save-image"
+                        class="text-button"
+                        type="button"
+                        aria-label="Save PNG snapshot"
+                      >
+                        PNG</button
+                      ><button
+                        id="save-gif"
+                        class="text-button"
+                        type="button"
+                        aria-label="Export GIF"
+                      >
+                        GIF</button
+                      ><button
+                        id="toggle-fullscreen"
+                        class="text-button"
+                        type="button"
+                        aria-pressed="false"
+                        aria-label="Toggle fullscreen"
+                      >
+                        FULL
+                      </button>
+                    </div>
                   </div>
-                  <div class="output-actions">
-                    <button id="open-growth-debug" class="text-button" type="button" aria-controls="growth-audio-debug" hidden>DEBUG</button>
-                    <button
-                      id="toggle-animation"
-                      class="text-button"
-                      type="button"
-                    >
-                      CLOCK: OFF</button
-                    ><button
-                      id="save-image"
-                      class="text-button"
-                      type="button"
-                      aria-label="Save PNG snapshot"
-                    >
-                      PNG</button
-                    ><button
-                      id="save-gif"
-                      class="text-button"
-                      type="button"
-                      aria-label="Export GIF"
-                    >
-                      GIF</button
-                    ><button
-                      id="toggle-fullscreen"
-                      class="text-button"
-                      type="button"
-                      aria-pressed="false"
-                      aria-label="Toggle fullscreen"
-                    >
-                      FULL
-                    </button>
-                  </div>
-                </div>
-              </section>
-                <section id="growth-debug-dock" class="growth-debug-dock" aria-label="Neural Growth debug tools" hidden>
+                </section>
+                <section
+                  id="growth-debug-dock"
+                  class="growth-debug-dock"
+                  aria-label="Neural Growth debug tools"
+                  hidden
+                >
                   <div class="growth-debug-dock__heading">
-                    <div><h2>Neural Growth Debug</h2><p>Inspect sound, routing, and growth below the canvas.</p></div>
-                    <button id="toggle-growth-diagnostics" class="mini-button" type="button" aria-controls="growth-vitality-diagnostics" aria-expanded="false">Growth diagnostics (D)</button>
+                    <div>
+                      <h2>Neural Growth Debug</h2>
+                      <p>
+                        Inspect sound, routing, and growth below the canvas.
+                      </p>
+                    </div>
+                    <button
+                      id="toggle-growth-diagnostics"
+                      class="mini-button"
+                      type="button"
+                      aria-controls="growth-vitality-diagnostics"
+                      aria-expanded="false"
+                    >
+                      Growth diagnostics (D)
+                    </button>
                   </div>
                   <details id="growth-audio-debug" class="growth-audio-debug">
                     <summary>Audio debug</summary>
                     <div class="audio-debug-body">
-                      <p data-audio-debug-diagnosis role="status">No audio input. Start a test signal, or connect audio from the footer.</p>
+                      <p data-audio-debug-diagnosis role="status">
+                        No audio input. Start a test signal, or connect audio
+                        from the footer.
+                      </p>
                       <div class="audio-debug-actions">
-                        <button class="mini-button" type="button" data-audio-debug-freeze aria-pressed="false">Freeze view</button>
-                        <button class="mini-button" type="button" data-audio-debug-clear>Clear history</button>
-                        <button class="mini-button" type="button" data-audio-debug-export>Export report</button>
-                        <span data-audio-debug-field="samples">0 / 240 samples · live</span>
-                        <span data-audio-debug-report-status role="status"></span>
+                        <button
+                          class="mini-button"
+                          type="button"
+                          data-audio-debug-freeze
+                          aria-pressed="false"
+                        >
+                          Freeze view
+                        </button>
+                        <button
+                          class="mini-button"
+                          type="button"
+                          data-audio-debug-clear
+                        >
+                          Clear history
+                        </button>
+                        <button
+                          class="mini-button"
+                          type="button"
+                          data-audio-debug-export
+                        >
+                          Export report
+                        </button>
+                        <span data-audio-debug-field="samples"
+                          >0 / 240 samples · live</span
+                        >
+                        <span
+                          data-audio-debug-report-status
+                          role="status"
+                        ></span>
                       </div>
-                      <p data-audio-debug-freeze-note hidden>Readouts and history are frozen. Analysis and the signal controls keep running.</p>
+                      <p data-audio-debug-freeze-note hidden>
+                        Readouts and history are frozen. Analysis and the signal
+                        controls keep running.
+                      </p>
                       <div class="audio-debug-grid">
-                        <section class="audio-debug-card" aria-label="Audio test signal">
+                        <section
+                          class="audio-debug-card"
+                          aria-label="Audio test signal"
+                        >
                           <h3>Test signal</h3>
-                          <p data-audio-debug-status>Test synth off · speaker monitor muted by default</p>
-                          <label class="audio-debug-control">Signal
+                          <p data-audio-debug-status>
+                            Test synth off · speaker monitor muted by default
+                          </p>
+                          <label class="audio-debug-control"
+                            >Signal
                             <select data-audio-debug-preset>
                               <option value="silence">Digital Silence</option>
                               <option value="kick-pulse">Kick Pulse</option>
@@ -823,121 +1061,351 @@
                               <option value="low-70">Low 70 Hz</option>
                               <option value="mid-600">Mid 600 Hz</option>
                               <option value="high-6k">High 6 kHz</option>
-                              <option value="sustained-drone">Sustained Drone</option>
-                              <option value="silence-burst">Silence + Burst</option>
+                              <option value="sustained-drone">
+                                Sustained Drone
+                              </option>
+                              <option value="silence-burst">
+                                Silence + Burst
+                              </option>
                             </select>
                           </label>
-                          <div class="audio-debug-actions"><button type="button" class="mini-button" data-audio-debug-toggle aria-pressed="false">Start Synth</button><label><input type="checkbox" data-audio-debug-monitor />Monitor speaker</label></div>
-                          <label class="audio-debug-control">BPM<input type="range" min="60" max="180" step="1" value="120" data-audio-debug-bpm /><output data-audio-debug-bpm-out>120 BPM</output></label>
                           <div class="audio-debug-actions">
-                            <button type="button" class="mini-button" data-audio-debug-hit="kick">Hit Kick</button>
-                            <button type="button" class="mini-button" data-audio-debug-hit="snare">Hit Snare</button>
-                            <button type="button" class="mini-button" data-audio-debug-hit="hat">Hit Hat</button>
+                            <button
+                              type="button"
+                              class="mini-button"
+                              data-audio-debug-toggle
+                              aria-pressed="false"
+                            >
+                              Start Synth</button
+                            ><label
+                              ><input
+                                type="checkbox"
+                                data-audio-debug-monitor
+                              />Monitor speaker</label
+                            >
                           </div>
-                          <p>Starting the synth replaces the current audio input. Close Audio debug to stop the synth.</p>
+                          <label class="audio-debug-control"
+                            >BPM<input
+                              type="range"
+                              min="60"
+                              max="180"
+                              step="1"
+                              value="120"
+                              data-audio-debug-bpm
+                            /><output data-audio-debug-bpm-out
+                              >120 BPM</output
+                            ></label
+                          >
+                          <div class="audio-debug-actions">
+                            <button
+                              type="button"
+                              class="mini-button"
+                              data-audio-debug-hit="kick"
+                            >
+                              Hit Kick
+                            </button>
+                            <button
+                              type="button"
+                              class="mini-button"
+                              data-audio-debug-hit="snare"
+                            >
+                              Hit Snare
+                            </button>
+                            <button
+                              type="button"
+                              class="mini-button"
+                              data-audio-debug-hit="hat"
+                            >
+                              Hit Hat
+                            </button>
+                          </div>
+                          <p>
+                            Starting the synth replaces the current audio input.
+                            Close Audio debug to stop the synth.
+                          </p>
                         </section>
-                        <section class="audio-debug-card" aria-label="Audio input health">
+                        <section
+                          class="audio-debug-card"
+                          aria-label="Audio input health"
+                        >
                           <h3>Input health</h3>
                           <dl>
-                            <dt>Source</dt><dd data-audio-debug-field="source">off · idle</dd>
-                            <dt>Context</dt><dd data-audio-debug-field="context">not-created</dd>
-                            <dt>Sample rate</dt><dd data-audio-debug-field="sampleRate">—</dd>
-                            <dt>Sample age</dt><dd data-audio-debug-field="age">No sample</dd>
-                            <dt>RMS</dt><dd data-audio-debug-field="rms">—</dd>
-                            <dt>Peak</dt><dd data-audio-debug-field="peak">—</dd>
-                            <dt>Clipped samples</dt><dd data-audio-debug-field="clipping">—</dd>
-                            <dt>Signal gate</dt><dd data-audio-debug-field="gate">No sample</dd>
-                            <dt>Base / output latency</dt><dd data-audio-debug-field="latency">—</dd>
+                            <dt>Source</dt>
+                            <dd data-audio-debug-field="source">off · idle</dd>
+                            <dt>Context</dt>
+                            <dd data-audio-debug-field="context">
+                              not-created
+                            </dd>
+                            <dt>Sample rate</dt>
+                            <dd data-audio-debug-field="sampleRate">—</dd>
+                            <dt>Sample age</dt>
+                            <dd data-audio-debug-field="age">No sample</dd>
+                            <dt>RMS</dt>
+                            <dd data-audio-debug-field="rms">—</dd>
+                            <dt>Peak</dt>
+                            <dd data-audio-debug-field="peak">—</dd>
+                            <dt>Clipped samples</dt>
+                            <dd data-audio-debug-field="clipping">—</dd>
+                            <dt>Signal gate</dt>
+                            <dd data-audio-debug-field="gate">No sample</dd>
+                            <dt>Base / output latency</dt>
+                            <dd data-audio-debug-field="latency">—</dd>
                           </dl>
-                          <p>Latency values are browser estimates, not measured sound-to-picture delay.</p>
+                          <p>
+                            Latency values are browser estimates, not measured
+                            sound-to-picture delay.
+                          </p>
                         </section>
-                        <section class="audio-debug-card" aria-label="Kick detector diagnostics">
+                        <section
+                          class="audio-debug-card"
+                          aria-label="Kick detector diagnostics"
+                        >
                           <h3>Kick detector</h3>
                           <dl>
-                            <dt>Decision</dt><dd data-audio-debug-field="kickDecision">No sample</dd>
-                            <dt>Raw onset flux</dt><dd data-audio-debug-field="kickFlux">—</dd>
-                            <dt>Offset + gate</dt><dd data-audio-debug-field="kickThreshold">—</dd>
-                            <dt>Refractory time left</dt><dd data-audio-debug-field="refractory">—</dd>
-                            <dt>Beat ID</dt><dd data-audio-debug-field="beatId">0</dd>
-                            <dt>Beat strength</dt><dd data-audio-debug-field="beatStrength">0.000</dd>
+                            <dt>Decision</dt>
+                            <dd data-audio-debug-field="kickDecision">
+                              No sample
+                            </dd>
+                            <dt>Raw onset flux</dt>
+                            <dd data-audio-debug-field="kickFlux">—</dd>
+                            <dt>Offset + gate</dt>
+                            <dd data-audio-debug-field="kickThreshold">—</dd>
+                            <dt>Refractory time left</dt>
+                            <dd data-audio-debug-field="refractory">—</dd>
+                            <dt>Beat ID</dt>
+                            <dd data-audio-debug-field="beatId">0</dd>
+                            <dt>Beat strength</dt>
+                            <dd data-audio-debug-field="beatStrength">0.000</dd>
                           </dl>
-                          <label class="audio-debug-control">Analysis gain<input type="range" min="0.1" max="3" step="0.01" value="1" data-audio-setting="inputGain" /><output data-audio-setting-output="inputGain">1.00×</output></label>
-                          <label class="audio-debug-control">Onset offset<input type="range" min="0" max="0.25" step="0.005" value="0.06" data-audio-setting="kickOffset" /><output data-audio-setting-output="kickOffset">0.060</output></label>
-                          <label class="audio-debug-control">Onset gate<input type="range" min="0" max="0.2" step="0.005" value="0.04" data-audio-setting="kickGate" /><output data-audio-setting-output="kickGate">0.040</output></label>
-                          <p>Gain affects band envelopes. Kick detection uses the raw signal before gain.</p>
+                          <label class="audio-debug-control"
+                            >Analysis gain<input
+                              type="range"
+                              min="0.1"
+                              max="3"
+                              step="0.01"
+                              value="1"
+                              data-audio-setting="inputGain"
+                            /><output data-audio-setting-output="inputGain"
+                              >1.00×</output
+                            ></label
+                          >
+                          <label class="audio-debug-control"
+                            >Onset offset<input
+                              type="range"
+                              min="0"
+                              max="0.25"
+                              step="0.005"
+                              value="0.06"
+                              data-audio-setting="kickOffset"
+                            /><output data-audio-setting-output="kickOffset"
+                              >0.060</output
+                            ></label
+                          >
+                          <label class="audio-debug-control"
+                            >Onset gate<input
+                              type="range"
+                              min="0"
+                              max="0.2"
+                              step="0.005"
+                              value="0.04"
+                              data-audio-setting="kickGate"
+                            /><output data-audio-setting-output="kickGate"
+                              >0.040</output
+                            ></label
+                          >
+                          <p>
+                            Gain affects band envelopes. Kick detection uses the
+                            raw signal before gain.
+                          </p>
                         </section>
                       </div>
                       <section class="audio-debug-card">
                         <h3>Signal history</h3>
                         <dl class="audio-debug-levels">
-                          <dt class="audio-debug-low">Low</dt><dd data-audio-debug-field="low">0.000</dd>
-                          <dt class="audio-debug-mid">Mid</dt><dd data-audio-debug-field="mid">0.000</dd>
-                          <dt class="audio-debug-high">High</dt><dd data-audio-debug-field="high">0.000</dd>
-                          <dt class="audio-debug-kick">Kick</dt><dd data-audio-debug-field="kick">0.000</dd>
+                          <dt class="audio-debug-low">Low</dt>
+                          <dd data-audio-debug-field="low">0.000</dd>
+                          <dt class="audio-debug-mid">Mid</dt>
+                          <dd data-audio-debug-field="mid">0.000</dd>
+                          <dt class="audio-debug-high">High</dt>
+                          <dd data-audio-debug-field="high">0.000</dd>
+                          <dt class="audio-debug-kick">Kick</dt>
+                          <dd data-audio-debug-field="kick">0.000</dd>
                         </dl>
-                        <canvas data-audio-debug-history width="900" height="130" role="img" aria-label="Last 24 seconds of Low, Mid, High and Kick envelopes"></canvas>
-                        <details><summary>Raw bands and normalization</summary><dl><dt>Raw Low / Mid / High</dt><dd data-audio-debug-field="raw">—</dd><dt>Band gains Low / Mid / High</dt><dd data-audio-debug-field="gains">—</dd></dl></details>
+                        <canvas
+                          data-audio-debug-history
+                          width="900"
+                          height="130"
+                          role="img"
+                          aria-label="Last 24 seconds of Low, Mid, High and Kick envelopes"
+                        ></canvas>
+                        <details>
+                          <summary>Raw bands and normalization</summary>
+                          <dl>
+                            <dt>Raw Low / Mid / High</dt>
+                            <dd data-audio-debug-field="raw">—</dd>
+                            <dt>Band gains Low / Mid / High</dt>
+                            <dd data-audio-debug-field="gains">—</dd>
+                          </dl>
+                        </details>
                       </section>
                       <section class="audio-debug-card">
                         <h3>Audio → visual routes</h3>
-                        <p>Signal is live. LFO, audio delta, and rendered values describe the last matching rendered frame; a paused painting keeps its values.</p>
-                        <p>Last render: <span data-audio-debug-field="renderAge">—</span></p>
-                        <p data-audio-debug-no-routes>No audio routes assigned. Open a parameter’s Mod drawer to choose Kick, Low, Mid, or High.</p>
-                        <div class="audio-debug-table-scroll"><table><thead><tr><th>Parameter</th><th>Source</th><th>Signal</th><th>Base</th><th>After LFO</th><th>Audio Δ</th><th>Rendered</th><th>Status</th></tr></thead><tbody data-audio-debug-routes></tbody></table></div>
+                        <p>
+                          Signal is live. LFO, audio delta, and rendered values
+                          describe the last matching rendered frame; a paused
+                          painting keeps its values.
+                        </p>
+                        <p>
+                          Last render:
+                          <span data-audio-debug-field="renderAge">—</span>
+                        </p>
+                        <p data-audio-debug-no-routes>
+                          No audio routes assigned. Open a parameter’s Mod
+                          drawer to choose Kick, Low, Mid, or High.
+                        </p>
+                        <div class="audio-debug-table-scroll">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Parameter</th>
+                                <th>Source</th>
+                                <th>Signal</th>
+                                <th>Base</th>
+                                <th>After LFO</th>
+                                <th>Audio Δ</th>
+                                <th>Rendered</th>
+                                <th>Status</th>
+                              </tr>
+                            </thead>
+                            <tbody data-audio-debug-routes></tbody>
+                          </table>
+                        </div>
                       </section>
                       <section class="audio-debug-card">
                         <h3>Display audio impulses</h3>
                         <dl>
-                          <dt>Echo hold / time left</dt><dd data-audio-debug-field="fxEcho">off</dd>
-                          <dt>Drift / chroma / zoom</dt><dd data-audio-debug-field="fxOffsets">—</dd>
-                          <dt>Active auto ripples</dt><dd data-audio-debug-field="fxRipples">—</dd>
-                          <dt>Last trigger</dt><dd data-audio-debug-field="fxLast">none</dd>
+                          <dt>Echo hold / time left</dt>
+                          <dd data-audio-debug-field="fxEcho">off</dd>
+                          <dt>Drift / chroma / zoom</dt>
+                          <dd data-audio-debug-field="fxOffsets">—</dd>
+                          <dt>Active auto ripples</dt>
+                          <dd data-audio-debug-field="fxRipples">—</dd>
+                          <dt>Last trigger</dt>
+                          <dd data-audio-debug-field="fxLast">none</dd>
                         </dl>
                       </section>
                       <section class="audio-debug-card">
-                        <h3>Recent detected beats</h3><p data-audio-debug-no-events>No new beats observed in this history.</p><ol data-audio-debug-events></ol>
-                        <p>Reports contain numeric diagnostics and route settings, with no recorded audio.</p>
+                        <h3>Recent detected beats</h3>
+                        <p data-audio-debug-no-events>
+                          No new beats observed in this history.
+                        </p>
+                        <ol data-audio-debug-events></ol>
+                        <p>
+                          Reports contain numeric diagnostics and route
+                          settings, with no recorded audio.
+                        </p>
                       </section>
                     </div>
                   </details>
-                <details id="growth-vitality-diagnostics" class="growth-vitality-hud" hidden>
-                  <summary>Vitality diagnostics <kbd>D</kbd></summary>
-                  <div class="growth-vitality-hud__body">
-                    <p data-vitality-field="state">Waiting for telemetry</p>
-                    <dl>
-                      <dt>Diagnosis</dt><dd data-vitality-field="diagnosis"></dd>
-                      <dt>Primary blocker</dt><dd data-vitality-field="primary"></dd>
-                      <dt>All blockers</dt><dd data-vitality-field="countdowns"></dd>
-                      <dt>Probe age</dt><dd data-vitality-field="age"></dd>
-                      <dt>Probe timestamp</dt><dd data-vitality-field="probe"></dd>
-                      <dt>RGB contrast / energy / delta</dt><dd data-vitality-field="rgb"></dd>
-                      <dt>Native contrast / brightness / delta</dt><dd data-vitality-field="native"></dd>
-                      <dt>RGB clipping / native black / white</dt><dd data-vitality-field="rgb-clipping"></dd>
-                      <dt>Hidden energy / delta</dt><dd data-vitality-field="hidden"></dd>
-                      <dt>Clipping / eligible coverage</dt><dd data-vitality-field="coverage"></dd>
-                      <dt>Baseline</dt><dd data-vitality-field="baseline"></dd>
-                      <dt>Recovery</dt><dd data-vitality-field="recovery"></dd>
-                      <dt>Recovery outcomes</dt><dd data-vitality-field="outcomes"></dd>
-                      <dt>Observation window</dt><dd data-vitality-field="observation"></dd>
-                      <dt>Envelope dose</dt><dd data-vitality-field="dose"></dd>
-                      <dt>Remaining envelope estimate</dt><dd data-vitality-field="remaining-dose"></dd>
-                      <dt>Spore lifetime</dt><dd data-vitality-field="lifetime"></dd>
-                      <dt>Last cancellation</dt><dd data-vitality-field="cancellation"></dd>
-                    </dl>
-                    <div class="growth-vitality-hud__actions">
-                      <button type="button" class="mini-button" data-vitality-force>Force Probe</button>
-                      <button type="button" class="mini-button" data-vitality-spore>Test Spore</button>
-                      <label><input type="checkbox" data-vitality-raw />Raw State View</label>
+                  <details
+                    id="growth-vitality-diagnostics"
+                    class="growth-vitality-hud"
+                    hidden
+                  >
+                    <summary>Vitality diagnostics <kbd>D</kbd></summary>
+                    <div class="growth-vitality-hud__body">
+                      <p data-vitality-field="state">Waiting for telemetry</p>
+                      <dl>
+                        <dt>Diagnosis</dt>
+                        <dd data-vitality-field="diagnosis"></dd>
+                        <dt>Primary blocker</dt>
+                        <dd data-vitality-field="primary"></dd>
+                        <dt>All blockers</dt>
+                        <dd data-vitality-field="countdowns"></dd>
+                        <dt>Probe age</dt>
+                        <dd data-vitality-field="age"></dd>
+                        <dt>Probe timestamp</dt>
+                        <dd data-vitality-field="probe"></dd>
+                        <dt>RGB contrast / energy / delta</dt>
+                        <dd data-vitality-field="rgb"></dd>
+                        <dt>Native contrast / brightness / delta</dt>
+                        <dd data-vitality-field="native"></dd>
+                        <dt>RGB clipping / native black / white</dt>
+                        <dd data-vitality-field="rgb-clipping"></dd>
+                        <dt>Hidden energy / delta</dt>
+                        <dd data-vitality-field="hidden"></dd>
+                        <dt>Clipping / eligible coverage</dt>
+                        <dd data-vitality-field="coverage"></dd>
+                        <dt>Baseline</dt>
+                        <dd data-vitality-field="baseline"></dd>
+                        <dt>Recovery</dt>
+                        <dd data-vitality-field="recovery"></dd>
+                        <dt>Recovery outcomes</dt>
+                        <dd data-vitality-field="outcomes"></dd>
+                        <dt>Observation window</dt>
+                        <dd data-vitality-field="observation"></dd>
+                        <dt>Envelope dose</dt>
+                        <dd data-vitality-field="dose"></dd>
+                        <dt>Remaining envelope estimate</dt>
+                        <dd data-vitality-field="remaining-dose"></dd>
+                        <dt>Spore lifetime</dt>
+                        <dd data-vitality-field="lifetime"></dd>
+                        <dt>Last cancellation</dt>
+                        <dd data-vitality-field="cancellation"></dd>
+                      </dl>
+                      <div class="growth-vitality-hud__actions">
+                        <button
+                          type="button"
+                          class="mini-button"
+                          data-vitality-force
+                        >
+                          Force Probe
+                        </button>
+                        <button
+                          type="button"
+                          class="mini-button"
+                          data-vitality-spore
+                        >
+                          Test Spore
+                        </button>
+                        <label
+                          ><input type="checkbox" data-vitality-raw />Raw State
+                          View</label
+                        >
+                      </div>
+                      <p>
+                        Raw atlas: channels 0–3 / 4–7 / 8–11, left to right.
+                        Encoded bytes; 127 is neutral. Exports use the normal
+                        view.
+                      </p>
+                      <p>
+                        Test Spore requires a running clock and a fresh probe.
+                        It bypasses recovery opt-in and baseline learning only.
+                        Recovery uses a checkpoint seed envelope over simulation
+                        updates. Application counts track meaningful dispatch;
+                        outcomes require sustained contrast after delivery.
+                      </p>
+                      <details>
+                        <summary>Baseline reference &amp; provenance</summary>
+                        <pre data-vitality-field="reference"></pre>
+                      </details>
+                      <details>
+                        <summary>Spore locations &amp; actions</summary>
+                        <pre data-vitality-field="spores"></pre>
+                        <pre data-vitality-field="actions"></pre>
+                      </details>
+                      <details>
+                        <summary>Geometry: base / modulated / applied</summary>
+                        <pre data-vitality-field="geometry"></pre>
+                      </details>
+                      <details>
+                        <summary>
+                          Display vs. raw · upstream NaN/Inf unavailable
+                        </summary>
+                        <pre data-vitality-field="display"></pre>
+                      </details>
                     </div>
-                    <p>Raw atlas: channels 0–3 / 4–7 / 8–11, left to right. Encoded bytes; 127 is neutral. Exports use the normal view.</p>
-                    <p>Test Spore requires a running clock and a fresh probe. It bypasses recovery opt-in and baseline learning only. Recovery uses a checkpoint seed envelope over simulation updates. Application counts track meaningful dispatch; outcomes require sustained contrast after delivery.</p>
-                    <details><summary>Baseline reference &amp; provenance</summary><pre data-vitality-field="reference"></pre></details>
-                    <details><summary>Spore locations &amp; actions</summary><pre data-vitality-field="spores"></pre><pre data-vitality-field="actions"></pre></details>
-                    <details><summary>Geometry: base / modulated / applied</summary><pre data-vitality-field="geometry"></pre></details>
-                    <details><summary>Display vs. raw · upstream NaN/Inf unavailable</summary><pre data-vitality-field="display"></pre></details>
-                  </div>
-                </details>
-
+                  </details>
                 </section>
               </div>
               <div
@@ -1057,8 +1525,12 @@
                       data-icon-source="figma-reference"
                       viewBox="0 0 24 24"
                     >
-                      <path d="M9 7L3 12L9 17V7ZM20 7L14 12L20 17V7Z"
-                        stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"></path></svg
+                      <path
+                        d="M9 7L3 12L9 17V7ZM20 7L14 12L20 17V7Z"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linejoin="round"
+                      ></path></svg
                     ><span class="visually-hidden">Rewind</span>
                   </button>
                   <button
@@ -1144,10 +1616,7 @@
                 </div>
 
                 <details id="brush-settings" class="brush-settings">
-                  <summary
-                    title="Brush settings"
-                    aria-label="Brush settings"
-                  >
+                  <summary title="Brush settings" aria-label="Brush settings">
                     <span
                       id="brush-diameter-preview"
                       class="brush-diameter-preview"
@@ -1166,11 +1635,30 @@
                     </label>
                     <label class="growth-option-label-select">
                       <span>Pattern</span>
-                      <select id="growth-brush-pattern" aria-label="Brush pattern"></select>
+                      <select
+                        id="growth-brush-pattern"
+                        aria-label="Brush pattern"
+                      ></select>
                     </label>
-                    <div id="growth-pattern-scale-options" class="growth-option-group" hidden>
-                      <label class="growth-option-label" for="growth-pattern-scale">Pattern Scale</label>
-                      <input id="growth-pattern-scale" type="range" min="1" max="12" step="1" value="4" aria-label="Pattern scale" />
+                    <div
+                      id="growth-pattern-scale-options"
+                      class="growth-option-group"
+                      hidden
+                    >
+                      <label
+                        class="growth-option-label"
+                        for="growth-pattern-scale"
+                        >Pattern Scale</label
+                      >
+                      <input
+                        id="growth-pattern-scale"
+                        type="range"
+                        min="1"
+                        max="12"
+                        step="1"
+                        value="4"
+                        aria-label="Pattern scale"
+                      />
                     </div>
                     <div class="growth-option-group">
                       <span class="growth-option-label">Size</span>
@@ -1379,21 +1867,34 @@
                     <dd id="archive-resolution">—</dd>
                   </div>
                 </dl>
-                <section id="hq-renders" class="saved-section hq-saved-section" hidden>
+                <section
+                  id="hq-renders"
+                  class="saved-section hq-saved-section"
+                  hidden
+                >
                   <div class="saved-section__head">
                     <div>
-                      <h2 class="saved-section__title">High-Resolution Snapshots</h2>
-                      <p class="saved-section__desc">Full-detail 2K/4K PNG exports stored in this browser.</p>
+                      <h2 class="saved-section__title">
+                        High-Resolution Snapshots
+                      </h2>
+                      <p class="saved-section__desc">
+                        Full-detail 2K/4K PNG exports stored in this browser.
+                      </p>
                     </div>
                     <span id="hq-status" class="panel-code">READY</span>
                   </div>
-                  <div id="hq-render-list" class="hq-render-list hq-render-grid"></div>
+                  <div
+                    id="hq-render-list"
+                    class="hq-render-list hq-render-grid"
+                  ></div>
                 </section>
                 <section class="saved-section">
                   <div class="saved-section__head">
                     <div>
                       <h2 class="saved-section__title">Parameter Runs</h2>
-                      <p class="saved-section__desc">Simulation states, bookmarks, and parameters.</p>
+                      <p class="saved-section__desc">
+                        Simulation states, bookmarks, and parameters.
+                      </p>
                     </div>
                   </div>
                   <div
@@ -1560,7 +2061,9 @@
                       <option value="membrane-field" selected>
                         Warm start: Membrane Field (Recommended)
                       </option>
-                      <option value="filament-network">Warm start: Filament Network</option>
+                      <option value="filament-network">
+                        Warm start: Filament Network
+                      </option>
                       <option value="xeno-reef">Warm start: Xeno Reef</option>
                       <option value="scratch">From scratch (Zeros)</option>
                     </select>
@@ -1701,9 +2204,9 @@ python train_texture_nca.py --target texture.png --out custom.json</code></pre>
                     <p class="trainer-offline-card__copy">
                       AMD Linux: install ROCm PyTorch wheels and use
                       <code>--device rocm</code>. For RX 6700 XT, add
-                      <code>--amd-gfx-override 10.3.0</code>.
-                      Add <code>--ui</code> for a local cropper, live rollouts,
-                      and training diagnostics.
+                      <code>--amd-gfx-override 10.3.0</code>. Add
+                      <code>--ui</code> for a local cropper, live rollouts, and
+                      training diagnostics.
                     </p>
                     <div class="trainer-offline-card__actions">
                       <a
@@ -1858,7 +2361,9 @@ python train_texture_nca.py --target texture.png --out custom.json</code></pre>
                   <p>
                     Rework a still image over one to eight passes. Shader
                     Baseline runs immediately; inspect edges, compare a wipe,
-                    and trace detail drift through the pass history.
+                    and trace detail drift through the pass history. VAE
+                    Round-Trip uses WebGPU with a separately downloaded VAE
+                    pack; Full Denoise is pending B2.
                   </p>
                   <div class="about-actions">
                     <a
@@ -1938,8 +2443,7 @@ python train_texture_nca.py --target texture.png --out custom.json</code></pre>
                   <p>
                     Use Mod below a parameter to add an oscillator or audio
                     response. The blue strip adjusts LFO depth; choose Low, Mid,
-                    High, or Kick for audio and use + or − to set its
-                    direction.
+                    High, or Kick for audio and use + or − to set its direction.
                   </p>
                   <div class="about-actions">
                     <a href="#lab" class="action-button">Open Lab</a>

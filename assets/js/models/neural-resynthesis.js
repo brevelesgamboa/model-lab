@@ -3,11 +3,15 @@ import {
   ShaderBaselineEngine,
   createCanvas,
   drawStudyHud,
-  normalizeBaselineParameters,
   resolveRegion,
   resolveRenderSize,
   releaseCanvas,
 } from "./neural-resynthesis/baseline.js";
+import { NeuralVaeEngine } from "./neural-resynthesis/neural-engine.js";
+import {
+  RESYNTHESIS_DEFAULTS,
+  normalizeResynthesisParameters,
+} from "./neural-resynthesis/parameters.js";
 const select = (key, label, values, value) => ({
   key,
   label,
@@ -28,6 +32,16 @@ const range = (key, label, min, max, value, help = "") => ({
   modulation: false,
 });
 export const NEURAL_RESYNTHESIS_CONTROLS = [
+  select(
+    "processingMode",
+    "Processing Mode",
+    [
+      ["shader-baseline", "Shader Baseline"],
+      ["vae-roundtrip", "VAE Round-Trip · WebGPU"],
+      ["full-denoise", "Full Denoise · pending B2"],
+    ],
+    "shader-baseline",
+  ),
   range(
     "passes",
     "Passes",
@@ -61,6 +75,10 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
       ["soft", "Soft"],
       ["warm", "Warm"],
       ["cool", "Cool"],
+      ["neutral", "Neutral · embedding slot"],
+      ["weathered-natural", "Weathered Natural · embedding slot"],
+      ["micro-detail", "Micro Detail · embedding slot"],
+      ["empty-prompt", "Empty Prompt · embedding slot"],
     ],
     "balanced",
   ),
@@ -108,6 +126,7 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
   ),
 ];
 const COMPUTE_KEYS = new Set([
+  "processingMode",
   "passes",
   "modelResolution",
   "originalRescue",
@@ -128,12 +147,14 @@ export class NeuralResynthesisModel {
   constructor({
     canvasFactory = createCanvas,
     engineFactory = (opts) => new ShaderBaselineEngine(opts),
+    neuralEngineFactory = (opts) => new NeuralVaeEngine(opts),
     schedule = (cb) => setTimeout(cb, 32),
     cancelSchedule = (handle) => clearTimeout(handle),
   } = {}) {
     Object.assign(this, {
       canvasFactory,
       engineFactory,
+      neuralEngineFactory,
       schedule,
       cancelSchedule,
     });
@@ -141,7 +162,7 @@ export class NeuralResynthesisModel {
     this.name = "Neural Re-Synthesis";
     this.family = "Iterative still-image re-synthesis";
     this.description =
-      "Inspect progressive image changes with an instant Shader Baseline. Neural weight packs are reserved for Milestone B.";
+      "Inspect progressive image changes with Shader Baseline or a strict WebGPU VAE Round-Trip. Full Denoise is pending B2.";
     this.available = true;
     this.supportsModulation = false;
     this.supportsRandomize = false;
@@ -159,7 +180,13 @@ export class NeuralResynthesisModel {
       {
         id: "re-synthesis",
         label: "Pass settings",
-        keys: ["passes", "modelResolution", "originalRescue", "priorPreset"],
+        keys: [
+          "processingMode",
+          "passes",
+          "modelResolution",
+          "originalRescue",
+          "priorPreset",
+        ],
       },
       {
         id: "re-synthesis-region",
@@ -192,7 +219,14 @@ export class NeuralResynthesisModel {
         },
       },
     ];
-    this.parameters = { ...BASELINE_DEFAULTS };
+    this.parameters = { ...RESYNTHESIS_DEFAULTS };
+    this.processingLabel = "SHADER BASELINE";
+    this.fallbackReason = "";
+    this.failedNeuralAttempt = null;
+    this._failedAttemptId = 0;
+    this.packId = null;
+    this.progress = null;
+    this._releaseError = null;
     this.history = [];
     this.deltas = [];
     this.sourceName = "";
@@ -208,7 +242,9 @@ export class NeuralResynthesisModel {
     this.onStateChange = null;
   }
   get backend() {
-    return "WEBGL2 / SHADER BASELINE";
+    return this.processingLabel === "VAE ROUND-TRIP"
+      ? "WEBGPU / VAE ROUND-TRIP"
+      : "WEBGL2 / SHADER BASELINE";
   }
   get state() {
     return this.error || this.status.toUpperCase();
@@ -238,6 +274,26 @@ export class NeuralResynthesisModel {
       embedding: null,
     };
   }
+  setWeightPack(record) {
+    const next = record?.executionReady ? record.id : null;
+    if (
+      next !== this.packId &&
+      this.parameters.processingMode !== "shader-baseline"
+    )
+      this.cancel({ silent: true });
+    this.packId = next;
+    this._notify();
+  }
+  getDiagnostics() {
+    return {
+      backend: this.backend,
+      packId: this.packId,
+      fallbackReason: this.fallbackReason,
+      ...this._diagnostics,
+      ...(this._job?.engine?.getDiagnostics?.() ?? {}),
+      failedNeuralAttempt: structuredClone(this.failedNeuralAttempt),
+    };
+  }
   getOutputDimensions() {
     return {
       width: this.selectedFrame?.width || 1,
@@ -247,6 +303,9 @@ export class NeuralResynthesisModel {
   getState() {
     return {
       status: this.status,
+      processingLabel: this.processingLabel,
+      fallbackReason: this.fallbackReason,
+      progress: this.progress,
       error: this.error,
       completedPasses: this.completedPasses,
       totalPasses: this._runParameters?.passes || this.parameters.passes,
@@ -304,7 +363,7 @@ export class NeuralResynthesisModel {
     this._notify();
   }
   onParameterChange(key, value, p = {}) {
-    const next = normalizeBaselineParameters({
+    const next = normalizeResynthesisParameters({
       ...this.parameters,
       ...p,
       [key]: value,
@@ -330,7 +389,7 @@ export class NeuralResynthesisModel {
     }
     this.cancel({ silent: true });
     this._clearFrames();
-    this.parameters = normalizeBaselineParameters({
+    this.parameters = normalizeResynthesisParameters({
       ...this.parameters,
       ...parameters,
     });
@@ -350,44 +409,122 @@ export class NeuralResynthesisModel {
     });
     this._job = job;
     this._notify();
+    this.processingLabel =
+      this.parameters.processingMode === "vae-roundtrip"
+        ? "VAE ROUND-TRIP"
+        : "SHADER BASELINE";
+    this.fallbackReason = "";
+    this._diagnostics = null;
+    this.progress = null;
     const operation = Promise.resolve(this._retiring)
       .then(async () => {
         if (this._job !== job) return;
-        const region = resolveRegion(
-          job.source.width,
-          job.source.height,
-          job.parameters.regionMode,
-          job.parameters.cropX,
-          job.parameters.cropY,
+        if (this._releaseError) throw this._releaseError;
+        if (job.parameters.processingMode === "full-denoise") {
+          const error = new Error("Full Denoise is pending Milestone B2.");
+          error.code = "FULL_DENOISE_PENDING";
+          throw error;
+        }
+        await this._initializeJob(
+          job,
+          job.parameters.processingMode === "vae-roundtrip",
         );
-        const size = resolveRenderSize(
-          region.width,
-          region.height,
-          job.parameters.modelResolution,
-        );
-        job.engine = this.engineFactory({ canvasFactory: this.canvasFactory });
-        await job.engine.initialize(job.source, { ...size, region });
-        if (this._job !== job) return;
-        this._reference = job.engine.reference;
-        this._conditioning = job.engine.conditioning;
-        job.published = true;
-        this.status = this.isPaused ? "paused" : "running";
-        this._notify();
       })
-      .catch((error) => {
-        if (this._job === job) this._fail(job, error);
-      });
+      .catch((error) => this._handleFailure(job, error));
     this._track(job, operation, () => this._schedule(job));
     return finished;
+  }
+  async _initializeJob(job, neural) {
+    const region = resolveRegion(
+      job.source.width,
+      job.source.height,
+      job.parameters.regionMode,
+      job.parameters.cropX,
+      job.parameters.cropY,
+    );
+    const size = resolveRenderSize(
+      region.width,
+      region.height,
+      neural ? 100 : job.parameters.modelResolution,
+    );
+    const attemptId = neural ? ++this._failedAttemptId : null;
+    job.neural = neural;
+    job.attemptId = attemptId;
+    job.disposal = null;
+    job.engine = (neural ? this.neuralEngineFactory : this.engineFactory)({
+      canvasFactory: this.canvasFactory,
+      packId: this.packId,
+      onProgress: (progress) => {
+        if (this._job !== job) return;
+        this.progress = progress;
+        this._notify();
+      },
+      ...(neural
+        ? {
+            onDeviceEvent: (event) => {
+              if (
+                attemptId !== this._failedAttemptId ||
+                !this.failedNeuralAttempt ||
+                this.failedNeuralAttempt.attemptId !== attemptId
+              )
+                return;
+              if (event.type === "uncapturederror" && event.entry) {
+                const list = this.failedNeuralAttempt.uncapturedErrors;
+                const duplicate = list.some(
+                  (item) =>
+                    item.atMs === event.entry.atMs &&
+                    item.type === event.entry.type &&
+                    item.message === event.entry.message,
+                );
+                if (!duplicate) {
+                  list.push(structuredClone(event.entry));
+                  if (list.length > 20) list.shift();
+                }
+              } else if (event.type === "device-lost") {
+                if (event.deviceLost)
+                  this.failedNeuralAttempt.deviceLost = structuredClone(
+                    event.deviceLost,
+                  );
+                if (Array.isArray(event.uncapturedErrors)) {
+                  for (const entry of event.uncapturedErrors) {
+                    const list = this.failedNeuralAttempt.uncapturedErrors;
+                    const duplicate = list.some(
+                      (item) =>
+                        item.atMs === entry.atMs &&
+                        item.type === entry.type &&
+                        item.message === entry.message,
+                    );
+                    if (!duplicate) {
+                      list.push(structuredClone(entry));
+                      if (list.length > 20) list.shift();
+                    }
+                  }
+                }
+                if (typeof event.deviceOwner === "string")
+                  this.failedNeuralAttempt.deviceOwner = event.deviceOwner;
+              }
+            },
+          }
+        : {}),
+    });
+    await job.engine.initialize(job.source, { ...size, region });
+    if (this._job !== job) return;
+    this._reference = job.engine.reference;
+    this._conditioning = job.engine.conditioning;
+    job.published = true;
+    this.processingLabel = neural ? "VAE ROUND-TRIP" : "SHADER BASELINE";
+    this.status = this.isPaused ? "paused" : "running";
+    this._notify();
   }
   _track(job, operation, after) {
     job.pending = operation;
     this._activeOperation = operation;
-    void operation.finally(() => {
+    const done = () => {
       if (job.pending === operation) job.pending = null;
       if (this._activeOperation === operation) this._activeOperation = null;
       if (this._job === job) after?.();
-    });
+    };
+    void operation.then(done, done);
   }
   _schedule(job) {
     if (this._job !== job || this.isPaused || job.timer != null || job.pending)
@@ -397,13 +534,33 @@ export class NeuralResynthesisModel {
       this._tick(job);
     });
   }
+  _disposeJob(job) {
+    if (job.disposal) return job.disposal;
+    try {
+      job.disposal = Promise.resolve(job.engine?.dispose())
+        .then(() => {
+          if (!job.published) {
+            releaseCanvas(job.engine?.reference);
+            releaseCanvas(job.engine?.conditioning);
+          }
+        })
+        .catch((error) => {
+          this._releaseError = error;
+          throw error;
+        });
+    } catch (error) {
+      this._releaseError = error;
+      job.disposal = Promise.reject(error);
+    }
+    return job.disposal;
+  }
   _tick(job) {
     if (this._job !== job || this.isPaused || job.pending) return;
     const operation = Promise.resolve()
       .then(() =>
         job.engine.renderPass(job.parameters, this.history.length + 1),
       )
-      .then((result) => {
+      .then(async (result) => {
         if (this._job !== job) {
           releaseCanvas(result?.frame);
           releaseCanvas(result?.delta);
@@ -414,8 +571,10 @@ export class NeuralResynthesisModel {
         this.deltas.push(result.delta);
         this.selectedPass = this.history.length - 1;
         if (this.history.length >= job.parameters.passes) {
+          await this._disposeJob(job);
+          if (this._job !== job) return;
+          this._diagnostics = job.engine.getDiagnostics?.();
           this._job = null;
-          job.engine.dispose();
           this.isRunning = false;
           this.isPaused = false;
           this.status = "completed";
@@ -423,18 +582,82 @@ export class NeuralResynthesisModel {
         }
         this._notify();
       })
-      .catch((error) => {
-        if (this._job === job) this._fail(job, error);
-      });
+      .catch((error) => this._handleFailure(job, error));
     this._track(job, operation, () => this._schedule(job));
   }
-  _fail(job, error) {
-    this._job = null;
-    job.engine?.dispose();
-    if (!job.published) {
-      releaseCanvas(job.engine?.reference);
-      releaseCanvas(job.engine?.conditioning);
+  async _handleFailure(job, error) {
+    if (this._job !== job) return;
+    if (
+      error.name === "AbortError" ||
+      ["STALE_REPLY", "NEURAL_CANCELLED"].includes(error.code)
+    ) {
+      this.cancel();
+      return;
     }
+    // Snapshot the failed neural engine before replacing it. Baseline passes
+    // have their own diagnostics lifetime and must not erase this evidence.
+    if (job.neural) {
+      const diagnostics = job.engine?.getDiagnostics?.() ?? {};
+      const failure = diagnostics.failure ?? {};
+      this.failedNeuralAttempt = structuredClone({
+        attemptId: job.attemptId,
+        capturedAt: new Date().toISOString(),
+        packId: this.packId,
+        adapterInfo: diagnostics.adapter ?? null,
+        name: failure.name ?? error.name ?? "Error",
+        code: failure.code ?? error.code ?? "NEURAL_ERROR",
+        message: failure.message ?? error.message ?? String(error),
+        failedRole: failure.failedRole ?? error.failedRole ?? null,
+        failedStage: failure.failedStage ?? error.failedStage ?? null,
+        requestId: failure.requestId ?? error.requestId ?? null,
+        passId: failure.passId ?? error.passId ?? null,
+        sourceSha256: failure.sourceSha256 ?? error.sourceSha256 ?? null,
+        transformIdentity:
+          failure.transformIdentity ?? error.transformIdentity ?? null,
+        uncapturedErrors:
+          failure.uncapturedErrors ??
+          diagnostics.uncapturedErrors ??
+          error.uncapturedErrors ??
+          [],
+        deviceLost:
+          failure.deviceLost ??
+          diagnostics.deviceLost ??
+          error.deviceLost ??
+          null,
+        deviceOwner:
+          failure.deviceOwner ??
+          diagnostics.deviceOwner ??
+          error.deviceOwner ??
+          null,
+        placementLogs:
+          failure.placementLogs ??
+          diagnostics.placementLogs ??
+          error.placementLogs ??
+          [],
+        events: failure.events ?? diagnostics.events ?? [],
+        ortLogs: error.ortLogs ?? diagnostics.ortLogs ?? [],
+        verboseLogging:
+          diagnostics.verboseLogging ?? error.verboseLogging ?? false,
+        contracts: diagnostics.contracts ?? null,
+        scaling: diagnostics.scaling ?? null,
+      });
+    }
+    try {
+      await this._disposeJob(job);
+      if (this._job !== job) return;
+      if (job.neural && !job.fellBack && !this._releaseError) {
+        job.fellBack = true;
+        this.fallbackReason = error.message || String(error);
+        this._clearFrames();
+        job.published = false;
+        await this._initializeJob(job, false);
+        return;
+      }
+    } catch (releaseError) {
+      error = releaseError;
+    }
+    if (this._job !== job) return;
+    this._job = null;
     this.error = error.message || String(error);
     this.isRunning = false;
     this.isPaused = false;
@@ -472,18 +695,14 @@ export class NeuralResynthesisModel {
     this._job = null;
     if (job) {
       if (job.timer != null) this.cancelSchedule(job.timer);
-      const cleanup = () => {
-        job.engine?.dispose();
-        if (!job.published) {
-          releaseCanvas(job.engine?.reference);
-          releaseCanvas(job.engine?.conditioning);
-        }
-      };
-      if (job.pending)
-        this._retiring = Promise.all([this._retiring, job.pending])
-          .then(cleanup)
-          .catch(() => {});
-      else cleanup();
+      job.engine?.cancel?.();
+      const prior = this._retiring;
+      this._retiring = Promise.all([prior, job.pending?.catch(() => {})]).then(
+        () => this._disposeJob(job),
+      );
+      // Keep the rejected release barrier for subsequent starts, while avoiding
+      // an unhandled rejection when cancellation has no awaiting caller.
+      void this._retiring.catch(() => {});
       job.resolve({ ...this.getState(), cancelled: true });
     }
     this.isRunning = false;
@@ -508,7 +727,7 @@ export class NeuralResynthesisModel {
     }
   }
   render(canvas, parameters = {}) {
-    this.parameters = normalizeBaselineParameters({
+    this.parameters = normalizeResynthesisParameters({
       ...this.parameters,
       ...parameters,
     });
@@ -522,7 +741,7 @@ export class NeuralResynthesisModel {
         selectedPass: this.selectedPass + 1,
         sourceName: this.sourceName,
         processingResolution: this.getOutputDimensions(),
-        engine: "Shader Baseline",
+        engine: this.processingLabel,
       },
     };
   }
@@ -595,6 +814,7 @@ export class NeuralResynthesisModel {
         pass: this.selectedPass + 1,
         total: this._runParameters?.passes || p.passes,
         placement: "POST-PASS",
+        backendLabel: this.processingLabel,
         imageWidth: frame.width,
         imageHeight: frame.height,
         state: this.status.toUpperCase(),

@@ -256,7 +256,7 @@ for (const storageBackend of ["opfs", "cache-api"])
         "Integrity checked",
       );
       await expect(page.locator("#resynthesis-weight-status")).toContainText(
-        "not enabled in Milestone A",
+        "disabled until revalidated as version 2",
       );
       await expect(page.locator("#resynthesis-weight-status")).toContainText(
         storageBackend,
@@ -274,7 +274,7 @@ for (const storageBackend of ["opfs", "cache-api"])
       await writeFile(path.join(directory, "resynthesis-pack.json"), "{}");
       await page.locator("#resynthesis-folder-files").setInputFiles(directory);
       await expect(page.locator("#resynthesis-weight-status")).toContainText(
-        "Expected pack version 1",
+        "Expected pack version 1 or 2",
       );
     } finally {
       await rm(directory, { recursive: true, force: true });

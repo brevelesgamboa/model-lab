@@ -18,16 +18,19 @@ export function createResynthesisController({
   getModel,
   getParameters,
   getView,
+  isBusy = () => false,
   render,
   setStatus,
 }) {
   const root = elements.resynthesisTools,
     by = (id) => root.querySelector(`#${id}`);
   const strip = elements.outputPanel.querySelector("#resynthesis-filmstrip");
-  const loader = new PackLoader(),
+  const loader = new PackLoader({ allowNetwork: true }),
     events = new AbortController();
   let disposed = false,
     active = false,
+    mutatingWeights = false,
+    weightRevision = 0,
     revision = 0,
     photoRequest,
     searchRequest,
@@ -35,13 +38,15 @@ export function createResynthesisController({
   let pendingPhoto = false,
     model,
     renderHandle = null,
-    worker = null,
     record = null,
     frames = [];
   const listen = (target, type, fn) =>
     target.addEventListener(type, fn, { signal: events.signal });
   const isActive = () =>
-    !disposed && getModel()?.id === "neural-resynthesis" && getView() === "lab";
+    !disposed &&
+    !isBusy() &&
+    getModel()?.id === "neural-resynthesis" &&
+    getView() === "lab";
   const say = (message) => {
     by("resynthesis-status").textContent = message;
   };
@@ -110,16 +115,35 @@ export function createResynthesisController({
         }
       };
       const state = model.getState();
+      root.querySelector(".resynthesis-badge").textContent =
+        state.processingLabel;
+      by("resynthesis-mode-help").textContent =
+        model.parameters.processingMode === "shader-baseline"
+          ? "Shader Baseline uses the percentage resolution control."
+          : "Neural processing fits and pads to 512 × 512, then restores the working aspect ratio. Prior embeddings are reserved for B2; VAE Round-Trip does not use a prior.";
+      for (const input of document.querySelectorAll(
+        '[data-parameter="modelResolution"] input, [data-parameter="modelResolution"] button',
+      ))
+        input.disabled = model.parameters.processingMode !== "shader-baseline";
+      const modeSelect = document.querySelector(
+        'select[aria-label="Processing Mode"]',
+      );
+      if (modeSelect)
+        modeSelect.querySelector('option[value="full-denoise"]').disabled =
+          true;
       if (!pendingPhoto)
         say(
           state.error ||
-            `${model.sourceName || "Choose an image"} · ${state.completedPasses}/${state.totalPasses} passes · ${state.width} × ${state.height}${state.isPaused ? " · Paused" : state.isRunning ? " · Processing" : ""}${state.settingsChanged ? " · Settings changed; run to apply" : ""}`,
+            `${model.sourceName || "Choose an image"} · ${state.completedPasses}/${state.totalPasses} passes · ${state.width} × ${state.height}${state.isPaused ? " · Paused" : state.isRunning ? " · Processing" : ""}${state.settingsChanged ? " · Settings changed; run to apply" : ""}${state.fallbackReason ? ` · Shader fallback: ${state.fallbackReason}` : ""}${state.progress?.phase && state.isRunning ? ` · ${state.progress.phase}` : ""}`,
         );
-      by("resynthesis-run").disabled = pendingPhoto || !model.sourceImage;
+      by("resynthesis-run").disabled =
+        pendingPhoto || mutatingWeights || !model.sourceImage;
       by("resynthesis-pause").disabled = !model.isRunning;
       by("resynthesis-pause").textContent = model.isPaused ? "Resume" : "Pause";
       by("resynthesis-reset").disabled = pendingPhoto || !model.sourceImage;
-      if (!model.sourceImage && !pendingPhoto) void loadStudy("geometry");
+      if (!wasActive && !mutatingWeights) void refreshWeights();
+      if (!model.sourceImage && !pendingPhoto && !mutatingWeights)
+        void loadStudy("geometry");
     } else if (wasActive) {
       revision++;
       photoRequest?.abort();
@@ -127,8 +151,6 @@ export function createResynthesisController({
       weightRequest?.abort();
       pendingPhoto = false;
       model?.pause();
-      worker?.terminate();
-      worker = null;
       if (renderHandle !== null) cancelAnimationFrame(renderHandle);
       renderHandle = null;
     }
@@ -139,7 +161,7 @@ export function createResynthesisController({
     by("resynthesis-explanation").hidden = !message;
   }
   async function loadSource(load, name, { attribution = "" } = {}) {
-    if (!isActive()) return;
+    if (!isActive() || mutatingWeights) return;
     const target = model,
       token = ++revision;
     photoRequest?.abort();
@@ -226,6 +248,7 @@ export function createResynthesisController({
         use.type = "button";
         use.className = "mini-button";
         use.textContent = "Use image";
+        use.disabled = mutatingWeights;
         use.addEventListener("click", () => {
           const source = document.createElement("a");
           source.href = result.descriptionUrl;
@@ -278,36 +301,144 @@ export function createResynthesisController({
           `Search failed: ${error.message}`;
     }
   }
+  function showProvenance(manifest) {
+    const detail = by("resynthesis-weight-provenance");
+    detail.replaceChildren();
+    if (!manifest) return;
+    const text = document.createElement("p");
+    const provenance = manifest.provenance || {};
+    text.textContent = [
+      provenance.converter,
+      provenance.repositoryLicenseBadge
+        ? `Repository badge: ${provenance.repositoryLicenseBadge}`
+        : "",
+      ...(provenance.upstreamAncestry || []),
+      provenance.restrictions,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    detail.append(text);
+    for (const artifact of (manifest.artifacts || []).flatMap((entry) => [
+      entry,
+      ...(entry.externalData || []),
+    ])) {
+      const source = artifact.source;
+      if (!source?.commitSHA) continue;
+      const line = document.createElement("p");
+      line.textContent = `${artifact.id || artifact.path}: ${source.repository}@${source.commitSHA} / ${source.repoPath} · ${source.bytes} bytes · SHA-256 ${source.sha256}`;
+      detail.append(line);
+    }
+    for (const notice of provenance.notices || []) {
+      const link = document.createElement("a");
+      try {
+        if (new URL(notice.url).protocol !== "https:") continue;
+      } catch {
+        continue;
+      }
+      link.href = notice.url;
+      link.textContent = `${notice.label} ↗`;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      const line = document.createElement("p");
+      line.append(link);
+      detail.append(line);
+    }
+  }
   function describeWeights() {
     by("resynthesis-weight-badge").textContent = record
       ? `· ${record.verified ? "Integrity checked" : "Unverified metadata"}`
       : "· Not loaded";
     by("resynthesis-weight-status").textContent = record
-      ? `${record.manifest.label} · ${bytes(record.bytes)} · ${record.storage}. ${record.verified ? "Checksums match the supplied manifest." : "Missing trusted revision, sizes, or checksums."} Neural execution is not enabled in Milestone A.`
+      ? `${record.manifest.label} · ${bytes(record.bytes)} · ${record.storage}. ${record.executionReady ? "Integrity ready; actual tensor contracts and strict WebGPU support are checked on Run." : "Legacy or incomplete pack: neural execution is disabled until revalidated as version 2."}`
       : "No neural weights are bundled or downloaded automatically.";
+    if (record) showProvenance(record.manifest);
+    else void showCatalog();
+  }
+  async function showCatalog() {
+    const token = weightRevision;
+    try {
+      const response = await fetch(
+        new URL(
+          "../models/neural-resynthesis/packs/lcm-dreamshaper-v7.json",
+          import.meta.url,
+        ),
+      );
+      if (response.ok) {
+        const manifest = await response.json();
+        if (!disposed && token === weightRevision && !record)
+          showProvenance(manifest);
+      }
+    } catch {
+      /* The baseline remains usable when optional catalog metadata is unavailable. */
+    }
   }
   async function refreshWeights() {
+    const token = ++weightRevision,
+      target = getModel();
     try {
-      record = await loader.inspect();
-      if (!disposed) describeWeights();
+      const records = await loader.list();
+      if (
+        disposed ||
+        token !== weightRevision ||
+        !isActive() ||
+        getModel() !== target
+      )
+        return;
+      record =
+        records.find((entry) => entry.id === record?.id) ||
+        records.find((entry) => entry.executionReady) ||
+        records[0] ||
+        null;
+      if (!disposed) {
+        const select = by("resynthesis-pack-select");
+        select.replaceChildren();
+        for (const entry of records) {
+          const option = document.createElement("option");
+          option.value = entry.id;
+          option.textContent = `${entry.manifest.label}${entry.executionReady ? "" : " (revalidate)"}`;
+          select.append(option);
+        }
+        select.hidden = !records.length;
+        if (record) select.value = record.id;
+        model?.setWeightPack(record);
+        describeWeights();
+      }
     } catch (error) {
       if (!disposed)
         by("resynthesis-weight-status").textContent = error.message;
     }
   }
   function weightBusy(busy) {
+    mutatingWeights = busy;
+    if (busy) weightRevision++;
+    for (const control of root.querySelectorAll(
+      "[data-resynthesis-study], #resynthesis-image, .resynthesis-commons-card button",
+    ))
+      control.disabled = busy;
     by("resynthesis-folder").disabled = busy;
-    by("resynthesis-weight-cancel").disabled = !busy;
+    by("resynthesis-weight-download").disabled = busy;
+    by("resynthesis-pack-select").disabled = busy;
+    by("resynthesis-weight-cancel").disabled = !busy || !weightRequest;
     by("resynthesis-weight-clear").disabled = busy;
+    if (!disposed) update();
+  }
+  async function quiesceProcessing() {
+    revision++;
+    photoRequest?.abort();
+    pendingPhoto = false;
+    model?.cancel();
+    await model?.waitForIdle();
   }
   async function importFiles(files) {
-    if (!files?.length || weightRequest || !isActive()) return;
+    if (!files?.length || weightRequest || mutatingWeights || !isActive())
+      return;
     const request = (weightRequest = new AbortController());
     weightBusy(true);
     const progress = by("resynthesis-weight-progress");
     progress.hidden = false;
     progress.value = 0;
     try {
+      await quiesceProcessing();
       record = await loader.importFolder(files, {
         signal: request.signal,
         onProgress(event) {
@@ -320,7 +451,7 @@ export function createResynthesisController({
             `${event.artifact || "Pack"} · ${bytes(event.loadedBytes)}${event.totalBytes ? ` / ${bytes(event.totalBytes)}` : ""}`;
         },
       });
-      if (isActive() && !request.signal.aborted) describeWeights();
+      if (isActive() && !request.signal.aborted) await refreshWeights();
     } catch (error) {
       if (isActive())
         by("resynthesis-weight-status").textContent =
@@ -335,7 +466,7 @@ export function createResynthesisController({
     }
   }
   listen(by("resynthesis-folder"), "click", async () => {
-    if (!isActive() || weightRequest) return;
+    if (!isActive() || weightRequest || mutatingWeights) return;
     if (typeof globalThis.showDirectoryPicker !== "function") {
       by("resynthesis-folder-files").click();
       return;
@@ -353,12 +484,14 @@ export function createResynthesisController({
     weightRequest?.abort(),
   );
   listen(by("resynthesis-weight-clear"), "click", async () => {
-    if (weightRequest) return;
+    if (!isActive() || weightRequest || mutatingWeights) return;
     weightBusy(true);
     try {
-      for (const pack of await loader.list()) await loader.remove(pack.id);
+      await quiesceProcessing();
+      await loader.clear();
+      model?.setWeightPack(null);
       record = null;
-      describeWeights();
+      await refreshWeights();
     } catch (error) {
       by("resynthesis-weight-status").textContent = error.message;
     } finally {
@@ -366,21 +499,65 @@ export function createResynthesisController({
     }
   });
   listen(by("resynthesis-weights"), "toggle", () => {
-    if (!isActive() || !by("resynthesis-weights").open) return;
+    if (!isActive() || mutatingWeights || !by("resynthesis-weights").open)
+      return;
     void refreshWeights();
-    if (!worker && typeof Worker === "function") {
-      worker = new Worker(
+  });
+  listen(by("resynthesis-pack-select"), "change", async (event) => {
+    if (!isActive() || mutatingWeights) return;
+    const token = ++weightRevision;
+    try {
+      const selected = await loader.inspect(event.target.value);
+      if (!isActive() || token !== weightRevision) return;
+      record = selected;
+      model.setWeightPack(record);
+      describeWeights();
+    } catch (error) {
+      if (isActive() && token === weightRevision)
+        by("resynthesis-weight-status").textContent = error.message;
+    }
+  });
+  listen(by("resynthesis-weight-download"), "click", async () => {
+    if (!isActive() || weightRequest || mutatingWeights) return;
+    const request = (weightRequest = new AbortController());
+    weightBusy(true);
+    const progress = by("resynthesis-weight-progress");
+    progress.hidden = false;
+    progress.value = 0;
+    try {
+      await quiesceProcessing();
+      const response = await fetch(
         new URL(
-          "../models/neural-resynthesis/neural.worker.js",
+          "../models/neural-resynthesis/packs/lcm-dreamshaper-v7.json",
           import.meta.url,
         ),
-        { type: "module" },
+        { signal: request.signal },
       );
-      worker.postMessage({ type: "status", id: 1 });
-      worker.onerror = () => {
-        worker?.terminate();
-        worker = null;
-      };
+      if (!response.ok)
+        throw new Error(`Pack catalog: HTTP ${response.status}`);
+      const manifest = await response.json();
+      showProvenance(manifest);
+      record = await loader.download(manifest, {
+        signal: request.signal,
+        onProgress(event) {
+          if (!isActive() || request.signal.aborted) return;
+          progress.max = event.totalBytes || 1;
+          progress.value = event.loadedBytes || 0;
+          by("resynthesis-weight-status").textContent =
+            `${event.artifact || "Pack"} · ${bytes(event.loadedBytes)} / ${bytes(event.totalBytes)}`;
+        },
+      });
+      if (isActive() && !request.signal.aborted) await refreshWeights();
+    } catch (error) {
+      if (isActive())
+        by("resynthesis-weight-status").textContent =
+          error.name === "AbortError"
+            ? "Weight loading cancelled. Previous committed packs are preserved."
+            : error.message;
+    } finally {
+      if (weightRequest === request) weightRequest = null;
+      weightBusy(false);
+      progress.hidden = true;
     }
   });
   for (const button of root.querySelectorAll("[data-resynthesis-study]"))
@@ -399,8 +576,24 @@ export function createResynthesisController({
         file.name,
       );
   });
+  listen(by("resynthesis-diagnostics"), "click", () => {
+    if (!isActive()) return;
+    const data = {
+      capturedAt: new Date().toISOString(),
+      browser: navigator.userAgent,
+      ...model.getDiagnostics(),
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "neural-resynthesis-diagnostics.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
   listen(by("resynthesis-run"), "click", () => {
-    if (isActive()) {
+    if (isActive() && !mutatingWeights) {
       explain("");
       void model.start(getParameters());
     }
@@ -424,7 +617,6 @@ export function createResynthesisController({
       photoRequest?.abort();
       searchRequest?.abort();
       weightRequest?.abort();
-      worker?.terminate();
       if (renderHandle !== null) cancelAnimationFrame(renderHandle);
     },
   };

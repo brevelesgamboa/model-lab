@@ -1,5 +1,5 @@
 import { Sha256 } from "./sha256.js";
-export const PACK_VERSION = 1;
+export const PACK_VERSION = 2;
 export const PACK_MANIFEST_NAME = "resynthesis-pack.json";
 export const PACK_CACHE_NAME = "model-lab-neural-resynthesis-v1";
 export const REQUIRED_ROLES = Object.freeze([
@@ -40,7 +40,7 @@ export function normalizePackPath(path) {
     fail("UNSAFE_PATH", `Unsafe relative pack path: ${String(path)}`);
   return path;
 }
-export function validatePackManifest(raw, { availablePaths } = {}) {
+function validateLegacyManifest(raw, { availablePaths } = {}) {
   if (!object(raw) || raw.version !== 1 || raw.engine !== "sd15-lcm")
     fail("INVALID_MANIFEST", 'Expected pack version 1 and engine "sd15-lcm".');
   const id = packId(raw.id),
@@ -157,6 +157,204 @@ export function validatePackManifest(raw, { availablePaths } = {}) {
     totalBytes,
   };
 }
+const SOURCE_REPOSITORY =
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const RESOURCE_KINDS = new Set(["graph", "embedding", "config", "notice"]);
+const PROFILE_ROLES = {
+  vae_roundtrip: ["vae_encoder", "vae_decoder"],
+  full_denoise: ["vae_encoder", "vae_decoder", "unet"],
+};
+const DEFAULT_DOWNLOAD_HOSTS = ["huggingface.co"];
+const DEFAULT_REDIRECT_HOSTS = [
+  "huggingface.co",
+  "cdn-lfs.huggingface.co",
+  "cdn-lfs-us-1.huggingface.co",
+  "cdn-lfs-eu-1.huggingface.co",
+  "cas-bridge.xethub.hf.co",
+  "us.aws.cdn.hf.co",
+  "eu.aws.cdn.hf.co",
+];
+function sourceBinding(source, path) {
+  if (
+    !object(source) ||
+    !SOURCE_REPOSITORY.test(source.repository) ||
+    typeof source.commitSHA !== "string" ||
+    !/^[a-fA-F0-9]{40}$/.test(source.commitSHA) ||
+    !Number.isSafeInteger(source.bytes) ||
+    source.bytes <= 0 ||
+    typeof source.sha256 !== "string" ||
+    !/^[a-fA-F0-9]{64}$/.test(source.sha256)
+  )
+    fail(
+      "INVALID_PROVENANCE",
+      `Every v2 artifact needs repository, 40-character commitSHA, repoPath, bytes and SHA-256: ${path}`,
+    );
+  return {
+    repository: source.repository,
+    commitSHA: source.commitSHA.toLowerCase(),
+    repoPath: normalizePackPath(source.repoPath),
+    bytes: source.bytes,
+    sha256: source.sha256.toLowerCase(),
+  };
+}
+export function pinnedArtifactURL(source) {
+  return `https://huggingface.co/${source.repository}/resolve/${source.commitSHA}/${source.repoPath.split("/").map(encodeURIComponent).join("/")}`;
+}
+function validateV2Manifest(raw, { availablePaths } = {}) {
+  if (raw.engine !== "sd15-lcm")
+    fail("INVALID_MANIFEST", 'Expected engine "sd15-lcm".');
+  const id = packId(raw.id),
+    files = [],
+    paths = new Set(),
+    ids = new Set();
+  if (
+    !Array.isArray(raw.artifacts) ||
+    !raw.artifacts.length ||
+    raw.artifacts.length > 128
+  )
+    fail("INVALID_MANIFEST", "Provide one to 128 typed artifacts.");
+  function add(entry, path, kind, artifactId) {
+    path = normalizePackPath(path);
+    if (paths.has(path)) fail("DUPLICATE_PATH", `Duplicate artifact: ${path}`);
+    paths.add(path);
+    if (availablePaths && !availablePaths.has(path))
+      fail("MISSING_FILE", `Missing declared artifact: ${path}`);
+    const source = sourceBinding(entry.source, path),
+      url = pinnedArtifactURL(source);
+    if (entry.url && entry.url !== url)
+      fail(
+        "INVALID_PROVENANCE",
+        `URL must match immutable source binding: ${path}`,
+      );
+    const descriptor = {
+      path,
+      kind,
+      artifactId,
+      role: entry.role ?? null,
+      source,
+      bytes: source.bytes,
+      sha256: source.sha256,
+      url,
+    };
+    files.push(descriptor);
+    return descriptor;
+  }
+  const artifacts = raw.artifacts.map((entry) => {
+    if (!object(entry) || !RESOURCE_KINDS.has(entry.kind))
+      fail("INVALID_MANIFEST", "Unknown artifact kind.");
+    const artifactId = packId(entry.id);
+    if (ids.has(artifactId))
+      fail("DUPLICATE_ARTIFACT", `Duplicate artifact ID: ${artifactId}`);
+    ids.add(artifactId);
+    if (
+      entry.kind === "graph" &&
+      (!ROLES.has(entry.role) || !/\.onnx$/i.test(entry.path))
+    )
+      fail("INVALID_MANIFEST", "Graphs need an ONNX path and a known role.");
+    const graph = add(entry, entry.path, entry.kind, artifactId),
+      dir = graph.path.includes("/")
+        ? graph.path.slice(0, graph.path.lastIndexOf("/") + 1)
+        : "";
+    if (
+      entry.externalData !== undefined &&
+      (!Array.isArray(entry.externalData) || entry.kind !== "graph")
+    )
+      fail(
+        "INVALID_MANIFEST",
+        "Only graph artifacts may declare external data.",
+      );
+    const externalData = (entry.externalData ?? []).map((sidecar) => {
+      if (!object(sidecar))
+        fail("INVALID_MANIFEST", "Invalid external-data declaration.");
+      const location = normalizePackPath(sidecar.location),
+        path = dir + location;
+      if (sidecar.path !== undefined && sidecar.path !== path)
+        fail(
+          "UNSAFE_PATH",
+          `External data must resolve relative to ${graph.path}.`,
+        );
+      return {
+        ...add(sidecar, path, "external-data", artifactId),
+        role: graph.role,
+        location,
+        graphPath: graph.path,
+      };
+    });
+    return { ...entry, ...graph, id: artifactId, externalData };
+  });
+  if (!object(raw.profiles) || !Object.keys(raw.profiles).length)
+    fail("INVALID_PROFILE", "Provide at least one execution profile.");
+  const profiles = {};
+  for (const [name, profile] of Object.entries(raw.profiles)) {
+    if (!PROFILE_ROLES[name] || !object(profile) || !object(profile.artifacts))
+      fail("INVALID_PROFILE", `Unknown or invalid profile: ${name}`);
+    for (const role of PROFILE_ROLES[name]) {
+      const artifact = artifacts.find((a) => a.id === profile.artifacts[role]);
+      if (!artifact || artifact.kind !== "graph" || artifact.role !== role)
+        fail("INVALID_PROFILE", `Profile ${name} needs ${role}.`);
+    }
+    if (
+      Object.keys(profile.artifacts).some(
+        (role) => !PROFILE_ROLES[name].includes(role),
+      )
+    )
+      fail("INVALID_PROFILE", `Unknown graph role in ${name}.`);
+    if (
+      profile.resources !== undefined &&
+      (!Array.isArray(profile.resources) ||
+        profile.resources.some(
+          (resource) =>
+            !artifacts.some((a) => a.id === resource && a.kind !== "graph"),
+        ))
+    )
+      fail("INVALID_PROFILE", `Invalid profile resources: ${name}`);
+    profiles[name] = {
+      ...profile,
+      artifacts: { ...profile.artifacts },
+      resources: [...new Set(profile.resources ?? [])],
+    };
+  }
+  const distinct = new Map();
+  for (const file of files) {
+    const previous = distinct.get(file.sha256);
+    if (previous && previous.bytes !== file.bytes)
+      fail(
+        "INVALID_MANIFEST",
+        "Identical checksums cannot declare different sizes.",
+      );
+    distinct.set(file.sha256, file);
+  }
+  const totalBytes = [...distinct.values()].reduce(
+    (n, file) => n + file.bytes,
+    0,
+  );
+  if (!Number.isSafeInteger(totalBytes))
+    fail("INVALID_MANIFEST", "Pack exceeds supported byte range.");
+  return {
+    manifest: {
+      ...raw,
+      id,
+      version: 2,
+      label: typeof raw.label === "string" ? raw.label.slice(0, 200) : id,
+      artifacts,
+      profiles,
+    },
+    files,
+    warnings: [],
+    metadataComplete: true,
+    totalBytes,
+  };
+}
+export function validatePackManifest(raw, options = {}) {
+  if (!object(raw)) fail("INVALID_MANIFEST", "Expected a pack manifest.");
+  if (raw.version === 2) return validateV2Manifest(raw, options);
+  if (raw.version === 1) return validateLegacyManifest(raw, options);
+  fail(
+    "INVALID_MANIFEST",
+    'Expected pack version 1 or 2 and engine "sd15-lcm".',
+  );
+}
+
 // A schema template, never a claim of verified checkpoint compatibility.
 export function createTargetPackTemplate({ includeUpscaler = false } = {}) {
   const artifact = (role, repository) => ({
@@ -263,6 +461,27 @@ async function opfsStore(root) {
       const result = [];
       await list(root, "", result);
       return result.filter((k) => k.startsWith(prefix));
+    },
+    async removeTree(key) {
+      try {
+        const { directory, name } = await parent(key, false);
+        await directory.removeEntry(name, { recursive: true });
+      } catch (error) {
+        if (error.name !== "NotFoundError") throw error;
+      }
+    },
+    async listDirectories(key) {
+      try {
+        const { directory, name } = await parent(key, false),
+          child = await directory.getDirectoryHandle(name),
+          result = [];
+        for await (const [entry, handle] of child.entries())
+          if (handle.kind === "directory") result.push(`${key}/${entry}/`);
+        return result;
+      } catch (error) {
+        if (error.name === "NotFoundError") return [];
+        throw error;
+      }
     },
   };
 }
@@ -377,6 +596,10 @@ function collectFiles(input) {
   }
   return result;
 }
+// One inventory lock protects commit pointers and shared content-addressed blobs.
+// Only explicit injected stores may use realm-local serialization in tests.
+// Production mutations require cross-tab exclusion through Web Locks.
+let localInventoryTail = Promise.resolve();
 export class PackLoader {
   constructor(options = {}) {
     this.options = options;
@@ -385,66 +608,225 @@ export class PackLoader {
   }
   store() {
     return (this.storePromise ??= Promise.resolve(
-      this.options.store ?? openPackStore(this.options),
+      this.options.store ??
+        this.options.stores?.[0] ??
+        openPackStore(this.options),
     ));
   }
-  async list() {
-    const store = await this.store(),
-      result = [];
-    for (const key of await store.list("packs/"))
-      try {
-        const r = await readJSON(store, key);
-        if (r && tokenValid(r.token) && r.manifest && r.id) result.push(r);
-      } catch {
-        /* Invalid metadata is never exposed as a pack. */
+  async stores() {
+    if (this.storesPromise) return this.storesPromise;
+    return (this.storesPromise = (async () => {
+      if (this.options.stores) return this.options.stores;
+      const primary = await this.store(),
+        result = [primary];
+      // Discover existing alternative-backend packs without mirroring artifacts.
+      if (!this.options.store && primary.kind === "opfs") {
+        const cachesRef = this.options.cachesRef ?? globalThis.caches;
+        if (cachesRef?.open)
+          try {
+            result.push(cacheStore(await cachesRef.open(PACK_CACHE_NAME)));
+          } catch {
+            /* Existing OPFS remains usable. */
+          }
       }
-    return result.sort((a, b) => b.updatedAt - a.updatedAt);
+      return result;
+    })());
+  }
+  async withLock(operation, signal) {
+    const navigatorRef =
+      "navigatorRef" in this.options
+        ? this.options.navigatorRef
+        : globalThis.navigator;
+    const locks = navigatorRef?.locks;
+    if (locks?.request)
+      return locks.request(
+        `${PACK_CACHE_NAME}:inventory`,
+        { mode: "exclusive", ...(signal ? { signal } : {}) },
+        () => {
+          abort(signal);
+          return operation();
+        },
+      );
+    if (!this.options.store && !this.options.stores)
+      fail(
+        "WEB_LOCKS_UNAVAILABLE",
+        "Weight storage changes require Web Locks to protect packs shared across tabs. Use a current browser on HTTPS or localhost.",
+      );
+    const before = localInventoryTail;
+    let release;
+    localInventoryTail = new Promise((resolve) => {
+      release = resolve;
+    });
+    await before;
+    try {
+      abort(signal);
+      return await operation();
+    } finally {
+      release();
+    }
+  }
+  async records() {
+    const result = [];
+    for (const store of await this.stores())
+      for (const key of await store.list("packs/"))
+        try {
+          const record = await readJSON(store, key);
+          if (
+            record &&
+            tokenValid(record.token) &&
+            record.manifest &&
+            record.id &&
+            Array.isArray(record.artifacts)
+          )
+            result.push({ record: { ...record, storage: store.kind }, store });
+        } catch {
+          /* Damaged metadata never becomes executable. */
+        }
+    return result.sort((a, b) => b.record.updatedAt - a.record.updatedAt);
+  }
+  async list() {
+    const result = [],
+      seen = new Set();
+    for (const { record } of await this.records())
+      if (!seen.has(record.id)) {
+        result.push(record);
+        seen.add(record.id);
+      }
+    return result;
   }
   async inspect(id) {
-    if (!id) return (await this.list())[0] ?? null;
-    const r = await readJSON(await this.store(), `packs/${packId(id)}.json`);
-    return r && tokenValid(r.token) ? r : null;
+    if (id) packId(id);
+    return (
+      (await this.records()).find((entry) => !id || entry.record.id === id)
+        ?.record ?? null
+    );
   }
   async readArtifact(id, path) {
-    const r = await this.inspect(id);
+    const entry = (await this.records()).find(
+      (value) => value.record.id === id,
+    );
     path = normalizePackPath(path);
-    if (!r || !r.artifacts.some((a) => a.path === path))
+    const artifact = entry?.record.artifacts.find(
+      (a) =>
+        a.path === path ||
+        a.id === path ||
+        (a.artifactId === path && a.kind !== "external-data"),
+    );
+    if (!artifact)
       fail("MISSING_FILE", "Artifact is not in the committed pack.");
-    const data = await (await this.store()).read(`data/${r.token}/${path}`);
-    if (!data) fail("MISSING_FILE", `Missing cached artifact: ${path}`);
+    const owner =
+      (await this.stores()).find((store) => store.kind === artifact.storage) ??
+      entry.store;
+    const data = await owner.read(
+      artifact.key ?? `data/${entry.record.token}/${artifact.path}`,
+    );
+    if (!data || data.size !== artifact.bytes)
+      fail("MISSING_FILE", `Missing or damaged cached artifact: ${path}`);
     return data;
   }
   async removeTransaction(store, token) {
     if (!tokenValid(token)) return;
-    for (const key of await store.list(`data/${token}/`))
-      await store.remove(key);
+    for (const prefix of [`data/${token}/`, `staging/${token}/`]) {
+      if (store.removeTree) await store.removeTree(prefix.slice(0, -1));
+      else for (const key of await store.list(prefix)) await store.remove(key);
+    }
     await store.remove(`transactions/${token}.json`);
   }
-  async remove(id) {
-    if (this.busy.has(id)) fail("PACK_BUSY", "A pack import is active.");
-    const store = await this.store(),
-      record = await this.inspect(id);
-    if (!record) return false;
-    await store.remove(`packs/${packId(id)}.json`);
-    await this.removeTransaction(store, record.token);
-    return true;
+  async garbageCollect(store) {
+    const keep = new Set();
+    for (const { record, store: owner } of await this.records())
+      for (const artifact of record.artifacts)
+        if (
+          (artifact.storage ?? owner.kind) === store.kind &&
+          artifact.key?.startsWith("blobs/")
+        )
+          keep.add(artifact.key);
+    for (const key of await store.list("blobs/"))
+      if (!keep.has(key)) await store.remove(key);
   }
-  async cleanupInterrupted({ olderThanMs = 86_400_000 } = {}) {
-    const store = await this.store(),
-      keep = new Set((await this.list()).map((r) => r.token));
-    for (const key of await store.list("transactions/")) {
-      const token = key.slice(13).replace(/\.json$/, "");
-      if (!tokenValid(token) || keep.has(token) || this.activeTokens.has(token))
-        continue;
-      let marker;
-      try {
-        marker = await readJSON(store, key);
-      } catch {
-        marker = null;
+  async remove(id) {
+    packId(id);
+    return this.withLock(async () => {
+      let removed = false;
+      for (const { record, store } of await this.records())
+        if (record.id === id) {
+          await store.remove(`packs/${id}.json`);
+          await this.removeTransaction(store, record.token);
+          removed = true;
+        }
+      for (const store of await this.stores()) await this.garbageCollect(store);
+      return removed;
+    });
+  }
+  async clear() {
+    return this.withLock(async () => {
+      for (const store of await this.stores())
+        for (const prefix of [
+          "packs/",
+          "data/",
+          "staging/",
+          "blobs/",
+          "transactions/",
+        ])
+          for (const key of await store.list(prefix)) await store.remove(key);
+    });
+  }
+  async cleanupUnlocked({ olderThanMs = 86_400_000 } = {}) {
+    const entries = await this.records(),
+      keep = new Set(entries.map((entry) => entry.record.token));
+    for (const store of await this.stores()) {
+      for (const key of await store.list("transactions/")) {
+        const token = key.slice(13).replace(/\.json$/, "");
+        if (
+          !tokenValid(token) ||
+          keep.has(token) ||
+          this.activeTokens.has(token)
+        )
+          continue;
+        let marker;
+        try {
+          marker = await readJSON(store, key);
+        } catch {
+          marker = null;
+        }
+        if (Date.now() - (marker?.createdAt ?? 0) >= Math.max(0, olderThanMs)) {
+          await this.removeTransaction(store, token);
+          // A failed v2 writer may have left a partial, uncommitted blob.
+          for (const blob of marker?.newKeys ?? [])
+            if (
+              typeof blob === "string" &&
+              /^blobs\/[a-f0-9]{64}$/.test(blob) &&
+              !entries.some((entry) =>
+                entry.record.artifacts.some(
+                  (a) =>
+                    a.key === blob &&
+                    (a.storage ?? entry.store.kind) === store.kind,
+                ),
+              )
+            )
+              await store.remove(blob);
+        }
       }
-      if (Date.now() - (marker?.createdAt ?? 0) >= Math.max(0, olderThanMs))
-        await this.removeTransaction(store, token);
+      // Legacy staging folders had no content-addressed keys. Detect orphaned
+      // directories even if the marker write was interrupted.
+      const tokens = new Set(
+        [
+          ...(await store.list("staging/")),
+          ...((await store.listDirectories?.("staging")) ?? []),
+        ].map((key) => key.split("/")[1]),
+      );
+      for (const token of tokens)
+        if (
+          tokenValid(token) &&
+          !keep.has(token) &&
+          !this.activeTokens.has(token) &&
+          !(await store.read(`transactions/${token}.json`))
+        )
+          await this.removeTransaction(store, token);
     }
+  }
+  async cleanupInterrupted(options) {
+    return this.withLock(() => this.cleanupUnlocked(options));
   }
   async importFolder(input, { signal, onProgress } = {}) {
     abort(signal);
@@ -471,13 +853,16 @@ export class PackLoader {
         PACK_MANIFEST_NAME,
         ...validation.files.map((f) => f.path),
       ]),
-      ignored = [...local.keys()].filter((p) => !known.has(p));
+      ignored = [...local.keys()].filter((path) => !known.has(path));
     if (ignored.length)
       validation.warnings.push(`Ignored ${ignored.length} unlisted files.`);
-    const totalBytes = validation.files.reduce(
-      (s, f) => s + local.get(f.path).size,
-      0,
-    );
+    const sizes = new Map(
+        validation.files.map((file) => [
+          file.sha256 ?? file.path,
+          local.get(file.path).size,
+        ]),
+      ),
+      totalBytes = [...sizes.values()].reduce((n, size) => n + size, 0);
     return this.persist(validation, (a) => local.get(a.path), {
       signal,
       onProgress,
@@ -490,38 +875,75 @@ export class PackLoader {
     if (this.options.allowNetwork !== true)
       fail(
         "NETWORK_DISABLED",
-        "Weight downloads are disabled in this milestone.",
+        "Weight downloads require an explicit user action.",
       );
     const validation = validatePackManifest(raw),
-      allowed = new Set(this.options.allowedDownloadHosts ?? []);
+      allowed = new Set(
+        this.options.allowedDownloadHosts ?? DEFAULT_DOWNLOAD_HOSTS,
+      );
     if (!validation.metadataComplete)
       fail(
         "UNVERIFIED_PACK",
         "Public downloads require immutable revisions, sizes, and checksums.",
       );
-    for (const f of validation.files)
-      if (!f.url || !allowed.has(new URL(f.url).host))
+    for (const file of validation.files)
+      if (!file.url || !allowed.has(new URL(file.url).host))
         fail(
           "HOST_NOT_ALLOWED",
-          `Explicit allowlisted HTTPS URL required: ${f.path}`,
+          `Explicit allowlisted HTTPS URL required: ${file.path}`,
         );
     const fetcher = this.options.fetchImpl ?? globalThis.fetch;
+    const finalHosts = new Set([
+      ...DEFAULT_REDIRECT_HOSTS,
+      ...allowed,
+      ...(this.options.allowedRedirectHosts ?? []),
+    ]);
     return this.persist(
       validation,
-      async (a) => {
-        const r = await fetcher(a.url, {
+      async (artifact) => {
+        const response = await fetcher(artifact.url, {
           signal,
           mode: "cors",
           credentials: "omit",
-          redirect: "error",
+          redirect: "follow",
           cache: "no-store",
         });
-        if (!r.ok || !r.body)
+        let final;
+        try {
+          final = new URL(
+            response.url || (response.redirected ? "" : artifact.url),
+          );
+        } catch {
+          fail("HOST_NOT_ALLOWED", "Download has no verifiable final URL.");
+        }
+        if (
+          final.protocol !== "https:" ||
+          final.username ||
+          final.password ||
+          !finalHosts.has(final.host)
+        )
+          fail(
+            "HOST_NOT_ALLOWED",
+            `Unapproved final download host: ${final.host}`,
+          );
+        if (!response.ok || !response.body)
           fail(
             "FETCH_FAILED",
-            `Weight request failed (${r.status}): ${a.path}`,
+            `Weight request failed (${response.status}): ${artifact.path}`,
           );
-        return r.body;
+        const bytes = response.headers?.get("content-length");
+        if (
+          bytes !== null &&
+          bytes !== undefined &&
+          /^\d+$/.test(bytes) &&
+          artifact.bytes !== null &&
+          Number(bytes) !== artifact.bytes
+        )
+          fail(
+            "SIZE_MISMATCH",
+            `Server byte size does not match: ${artifact.path}`,
+          );
+        return response.body;
       },
       {
         signal,
@@ -537,41 +959,94 @@ export class PackLoader {
       fail("PACK_BUSY", "This pack is already being imported.");
     this.busy.add(id);
     try {
-      const locks =
-        this.options.navigatorRef?.locks ?? globalThis.navigator?.locks;
-      return locks?.request
-        ? await locks.request(
-            `${PACK_CACHE_NAME}:${id}`,
-            {
-              mode: "exclusive",
-              ...(options.signal ? { signal: options.signal } : {}),
-            },
-            () => this.transaction(validation, sourceFor, options),
-          )
-        : await this.transaction(validation, sourceFor, options);
+      return await this.withLock(
+        () => this.transaction(validation, sourceFor, options),
+        options.signal,
+      );
     } finally {
       this.busy.delete(id);
     }
+  }
+  async committedBlobs() {
+    const stores = await this.stores(),
+      result = new Map();
+    for (const { record, store } of await this.records())
+      for (const artifact of record.artifacts) {
+        if (
+          !artifact.verified ||
+          !artifact.key ||
+          artifact.key !== `blobs/${artifact.sha256}`
+        )
+          continue;
+        const owner = stores.find(
+          (candidate) => candidate.kind === (artifact.storage ?? store.kind),
+        );
+        if (owner && !result.has(artifact.sha256)) {
+          const blob = await owner.read(artifact.key);
+          if (blob?.size === artifact.bytes)
+            result.set(artifact.sha256, {
+              store: owner,
+              bytes: artifact.bytes,
+            });
+        }
+      }
+    return result;
+  }
+  async checkHeadroom(available, validation, totalBytes) {
+    const navigatorRef =
+      "navigatorRef" in this.options
+        ? this.options.navigatorRef
+        : globalThis.navigator;
+    const estimate = navigatorRef?.storage?.estimate?.bind(
+      navigatorRef.storage,
+    );
+    if (!estimate) return;
+    let bytes = totalBytes;
+    if (validation.manifest.version === 2) {
+      bytes = 0;
+      for (const descriptor of new Map(
+        validation.files.map((file) => [file.sha256, file]),
+      ).values())
+        if (!available.has(descriptor.sha256)) bytes += descriptor.bytes;
+    }
+    const { quota, usage } = await estimate();
+    const required = bytes + (this.options.headroomBytes ?? 65536);
+    if (
+      Number.isFinite(quota) &&
+      Number.isFinite(usage) &&
+      quota - usage < required
+    )
+      fail(
+        "INSUFFICIENT_HEADROOM",
+        `Replacement needs ${required} additional bytes while retaining the previous pack; ${Math.max(0, quota - usage)} available.`,
+      );
   }
   async transaction(
     validation,
     sourceFor,
     { signal, onProgress, totalBytes, source },
   ) {
-    const store = await this.store();
-    await this.cleanupInterrupted();
+    await this.cleanupUnlocked();
     abort(signal);
     const id = validation.manifest.id,
-      previous = await this.inspect(id),
-      token =
+      previousEntry = (await this.records()).find(
+        (entry) => entry.record.id === id,
+      ),
+      previous = previousEntry?.record,
+      store = previousEntry?.store ?? (await this.store());
+    const available = await this.committedBlobs();
+    await this.checkHeadroom(available, validation, totalBytes);
+    const token =
         globalThis.crypto?.randomUUID?.() ??
-        `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+      createdAt = Date.now(),
+      marker = { id, createdAt, newKeys: [] };
     this.activeTokens.add(token);
     let committed = false,
       loadedBytes = 0,
       completedArtifacts = 0;
     const artifacts = [],
-      createdAt = Date.now();
+      isV2 = validation.manifest.version === 2;
     const report = (event) => {
       try {
         onProgress?.({
@@ -587,88 +1062,141 @@ export class PackLoader {
       }
     };
     try {
-      await writeJSON(store, `transactions/${token}.json`, { id, createdAt });
+      await writeJSON(store, `transactions/${token}.json`, marker);
       for (const descriptor of validation.files) {
         abort(signal);
-        const input = await sourceFor(descriptor),
-          hash = new Sha256();
+        const key = isV2
+          ? `blobs/${descriptor.sha256}`
+          : `data/${token}/${descriptor.path}`;
+        const existing = isV2 ? available.get(descriptor.sha256) : null;
+        const blobOwner = existing?.store ?? store;
         let artifactLoadedBytes = 0,
-          yieldBytes = 0;
-        async function* observed() {
-          for await (const chunk of chunksOf(input, signal)) {
-            artifactLoadedBytes += chunk.byteLength;
-            loadedBytes += chunk.byteLength;
-            if (
-              descriptor.bytes !== null &&
-              artifactLoadedBytes > descriptor.bytes
-            )
-              fail(
-                "SIZE_MISMATCH",
-                `Artifact exceeds declared size: ${descriptor.path}`,
-              );
-            hash.update(chunk);
-            report({
-              phase: "storing",
-              artifact: descriptor.path,
-              artifactLoadedBytes,
-              artifactTotalBytes: descriptor.bytes,
-            });
-            yield chunk;
-            yieldBytes += chunk.byteLength;
-            if (yieldBytes >= 4 * 1024 * 1024) {
-              yieldBytes = 0;
-              await new Promise((r) => setTimeout(r, 0));
+          sha256 = descriptor.sha256;
+        if (existing) {
+          if (existing.bytes !== descriptor.bytes)
+            fail(
+              "INVALID_CACHE",
+              `Cached artifact has an invalid size: ${descriptor.path}`,
+            );
+          report({
+            phase: "reusing",
+            artifact: descriptor.path,
+            artifactLoadedBytes: 0,
+            artifactTotalBytes: descriptor.bytes,
+          });
+        } else {
+          if (isV2) {
+            marker.newKeys.push(key);
+            await writeJSON(store, `transactions/${token}.json`, marker);
+          }
+          const input = await sourceFor(descriptor),
+            hash = new Sha256();
+          let yieldBytes = 0;
+          async function* observed() {
+            for await (const chunk of chunksOf(input, signal)) {
+              artifactLoadedBytes += chunk.byteLength;
+              loadedBytes += chunk.byteLength;
+              if (
+                descriptor.bytes !== null &&
+                artifactLoadedBytes > descriptor.bytes
+              )
+                fail(
+                  "SIZE_MISMATCH",
+                  `Artifact exceeds declared size: ${descriptor.path}`,
+                );
+              hash.update(chunk);
+              report({
+                phase: "storing",
+                artifact: descriptor.path,
+                artifactLoadedBytes,
+                artifactTotalBytes: descriptor.bytes,
+              });
+              yield chunk;
+              yieldBytes += chunk.byteLength;
+              if (yieldBytes >= 4 * 1024 * 1024) {
+                yieldBytes = 0;
+                await new Promise((resolve) => setTimeout(resolve, 0));
+              }
             }
           }
+          await store.write(key, observed());
+          abort(signal);
+          if (
+            descriptor.bytes !== null &&
+            artifactLoadedBytes !== descriptor.bytes
+          )
+            fail(
+              "SIZE_MISMATCH",
+              `Byte size does not match: ${descriptor.path}`,
+            );
+          sha256 = hash.digestHex();
+          if (descriptor.sha256 !== null && sha256 !== descriptor.sha256)
+            fail("HASH_MISMATCH", `SHA-256 does not match: ${descriptor.path}`);
+          if (isV2)
+            available.set(sha256, { store, bytes: artifactLoadedBytes });
         }
-        await store.write(`data/${token}/${descriptor.path}`, observed());
-        abort(signal);
-        if (
-          descriptor.bytes !== null &&
-          artifactLoadedBytes !== descriptor.bytes
-        )
-          fail("SIZE_MISMATCH", `Byte size does not match: ${descriptor.path}`);
-        const sha256 = hash.digestHex();
-        if (descriptor.sha256 !== null && sha256 !== descriptor.sha256)
-          fail("HASH_MISMATCH", `SHA-256 does not match: ${descriptor.path}`);
         artifacts.push({
+          id: descriptor.artifactId,
+          artifactId: descriptor.artifactId,
           path: descriptor.path,
           role: descriptor.role,
           kind: descriptor.kind,
-          bytes: artifactLoadedBytes,
+          bytes: descriptor.bytes ?? artifactLoadedBytes,
           sha256,
           verified: descriptor.bytes !== null && descriptor.sha256 !== null,
+          ...(isV2
+            ? { key, source: descriptor.source, storage: blobOwner.kind }
+            : {}),
         });
         completedArtifacts++;
       }
       abort(signal);
       const record = {
-        version: 1,
+        version: validation.manifest.version,
         id,
         token,
         manifest: validation.manifest,
         artifacts,
         verified: validation.metadataComplete,
-        status: validation.metadataComplete
+        status: isV2
           ? "integrity-verified"
-          : "unverified",
-        executionReady: false,
+          : validation.metadataComplete
+            ? "legacy-integrity-verified"
+            : "unverified",
+        executionReady: isV2 && validation.metadataComplete,
+        contractValidated: false,
+        profiles: isV2 ? Object.keys(validation.manifest.profiles) : [],
         storage: store.kind,
         source,
-        bytes: loadedBytes,
+        bytes: [
+          ...new Map(artifacts.map((a) => [a.key ?? a.path, a.bytes])).values(),
+        ].reduce((n, size) => n + size, 0),
         createdAt: previous?.createdAt ?? createdAt,
         updatedAt: Date.now(),
-        warnings: validation.warnings,
+        warnings: [
+          ...validation.warnings,
+          ...(!isV2
+            ? [
+                "Legacy v1 imports require v2 provenance and contract revalidation before neural execution.",
+              ]
+            : []),
+        ],
       };
       await writeJSON(store, `packs/${id}.json`, record);
       committed = true;
+      await store.remove(`transactions/${token}.json`);
       if (previous?.token && previous.token !== token)
         await this.removeTransaction(store, previous.token).catch(() => {});
+      for (const backend of await this.stores())
+        await this.garbageCollect(backend).catch(() => {});
       report({ phase: "complete" });
       return record;
     } catch (error) {
-      if (!committed)
+      if (!committed) {
         await this.removeTransaction(store, token).catch(() => {});
+        for (const key of marker.newKeys)
+          await store.remove(key).catch(() => {});
+      }
       if (error.name === "QuotaExceededError")
         throw new PackLoaderError(
           "QUOTA_EXCEEDED",

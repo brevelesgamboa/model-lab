@@ -44,6 +44,7 @@ function isPublic(relative) {
     [
       "assets/css/",
       "assets/studies/neural-resynthesis/",
+      "assets/embeddings/neural-resynthesis/",
       "assets/downloads/",
       "assets/js/",
       "assets/vendor/",

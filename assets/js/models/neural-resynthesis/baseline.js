@@ -89,6 +89,7 @@ export function drawStudyHud(
     total = 4,
     placement = "POST-PASS",
     state = "",
+    backendLabel = "SHADER BASELINE",
     imageWidth = width,
     imageHeight = height,
   } = {},
@@ -101,7 +102,7 @@ export function drawStudyHud(
   context.fillStyle = "#d7f8ec";
   context.font = "11px monospace";
   context.textAlign = "left";
-  context.fillText(`SHADER BASELINE · ${placement}`, 17, 27);
+  context.fillText(`${backendLabel} · ${placement}`, 17, 27);
   context.fillText(
     `PASS ${pass}/${total} · ${imageWidth} × ${imageHeight}`,
     17,
