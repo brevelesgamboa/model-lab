@@ -1,6 +1,6 @@
 import { decodeLocalImage, loadCorsImage } from "../core/image-source.js";
 import { resolveFullResImageUrl } from "../core/commons-search.js";
-import { createCommonsBrowser } from "./commons-browser.js";
+import { commonsHttpUrl, createCommonsBrowser } from "./commons-browser.js";
 import {
   PackLoader,
   pickLocalFolder,
@@ -47,6 +47,7 @@ export function createResynthesisController({
     photoRequest,
     weightRequest;
   let pendingPhoto = false,
+    photoError = "",
     model,
     renderHandle = null,
     record = null,
@@ -126,10 +127,16 @@ export function createResynthesisController({
         }
       };
       const state = model.getState();
+      const requestedMode = model.parameters.processingMode;
+      const fallback =
+        Boolean(state.fallbackReason) &&
+        state.processingLabel === "SHADER BASELINE";
+      const baseline = requestedMode === "shader-baseline" || fallback;
       root.querySelector(".resynthesis-badge").textContent =
         state.processingLabel;
-      by("resynthesis-mode-help").textContent =
-        model.parameters.processingMode === "shader-baseline"
+      by("resynthesis-mode-help").textContent = fallback
+        ? `Requested ${requestedMode === "full-denoise" ? "Full Denoise · WebGPU" : "VAE Round-Trip · WebGPU"}; active Shader Baseline fallback. Model Resolution (%) is active at ${model.parameters.modelResolution}%. Change Processing Mode or Run Passes to retry neural processing.`
+        : baseline
           ? "Shader Baseline uses the percentage resolution control."
           : model.parameters.processingMode === "full-denoise"
             ? "Full Denoise fits and pads to 512 × 512, runs DreamShaper 8 LCM int8 UNet with SimianLuo VAE Option A, then restores aspect ratio. Baseline priors (Balanced–Cool) map to Neutral embedding."
@@ -137,12 +144,17 @@ export function createResynthesisController({
       for (const input of document.querySelectorAll(
         '[data-parameter="modelResolution"] input, [data-parameter="modelResolution"] button',
       ))
-        input.disabled = model.parameters.processingMode !== "shader-baseline";
+        input.disabled = !baseline;
       for (const key of ["strength", "steps", "seedMode", "seed"])
         for (const input of document.querySelectorAll(
           `[data-parameter="${key}"] input, [data-parameter="${key}"] select, [data-parameter="${key}"] button`,
         ))
-          input.disabled = model.parameters.processingMode !== "full-denoise";
+          input.disabled = baseline || requestedMode !== "full-denoise";
+      for (const key of ["rescueMode", "toneAnchor"])
+        for (const input of document.querySelectorAll(
+          `[data-parameter="${key}"] input, [data-parameter="${key}"] select, [data-parameter="${key}"] button`,
+        ))
+          input.disabled = baseline;
       const modeSelect = document.querySelector(
         'select[aria-label="Processing Mode"]',
       );
@@ -152,11 +164,11 @@ export function createResynthesisController({
         );
       const catalogEntry = selectedCatalogEntry();
       const downloadButton = by("resynthesis-weight-download");
-      if (downloadButton)
-        downloadButton.textContent = catalogEntry.buttonLabel;
+      if (downloadButton) downloadButton.textContent = catalogEntry.buttonLabel;
       if (!pendingPhoto)
         say(
           state.error ||
+            photoError ||
             `${model.sourceName || "Choose an image"} · ${state.completedPasses}/${state.totalPasses} passes · ${state.width} × ${state.height}${state.isPaused ? " · Paused" : state.isRunning ? " · Processing" : ""}${state.settingsChanged ? " · Settings changed; run to apply" : ""}${state.fallbackReason ? ` · Shader fallback: ${state.fallbackReason}` : ""}${state.progress?.phase && state.isRunning ? ` · ${state.progress.phase}` : ""}`,
         );
       by("resynthesis-run").disabled =
@@ -165,7 +177,12 @@ export function createResynthesisController({
       by("resynthesis-pause").textContent = model.isPaused ? "Resume" : "Pause";
       by("resynthesis-reset").disabled = pendingPhoto || !model.sourceImage;
       if (!wasActive && !mutatingWeights) void refreshWeights();
-      if (!model.sourceImage && !pendingPhoto && !mutatingWeights)
+      if (
+        !model.sourceImage &&
+        !pendingPhoto &&
+        !mutatingWeights &&
+        !photoError
+      )
         void loadStudy("geometry");
     } else if (wasActive) {
       revision++;
@@ -173,6 +190,7 @@ export function createResynthesisController({
       commonsBrowser.cancel();
       weightRequest?.abort();
       pendingPhoto = false;
+      photoError = "";
       model?.pause();
       if (renderHandle !== null) cancelAnimationFrame(renderHandle);
       renderHandle = null;
@@ -192,6 +210,7 @@ export function createResynthesisController({
     photoRequest = new AbortController();
     const signal = photoRequest.signal;
     pendingPhoto = true;
+    photoError = "";
     say("Loading image…");
     update();
     let resource;
@@ -213,7 +232,8 @@ export function createResynthesisController({
     } catch (error) {
       if (token === revision && !signal.aborted && isActive()) {
         pendingPhoto = false;
-        say(error.message);
+        photoError = error.message;
+        say(photoError);
         setStatus("Image could not be loaded");
       }
     } finally {
@@ -221,6 +241,7 @@ export function createResynthesisController({
       if (token === revision) {
         pendingPhoto = false;
         by("resynthesis-image").value = "";
+        if (isActive() && getModel() === target) update();
       }
     }
   }
@@ -247,7 +268,9 @@ export function createResynthesisController({
   function useCommonsPhoto(result) {
     if (!isActive() || mutatingWeights) return;
     const source = document.createElement("a");
-    source.href = result.descriptionUrl;
+    source.href =
+      commonsHttpUrl(result.descriptionUrl) ||
+      `https://commons.wikimedia.org/wiki/${encodeURIComponent(result.pageTitle)}`;
     source.target = "_blank";
     source.rel = "noopener noreferrer";
     source.textContent = `${result.title} · ${result.artist} · ${result.license} ↗`;
@@ -255,13 +278,17 @@ export function createResynthesisController({
       async (signal) => {
         let decoded;
         try {
-          decoded = await loadCorsImage(
+          const url = commonsHttpUrl(
             await resolveFullResImageUrl(result, { signal }),
-            signal,
           );
+          if (!url) throw new Error("Commons returned an unsafe image URL.");
+          decoded = await loadCorsImage(url, signal);
         } catch (error) {
           if (signal.aborted) throw error;
-          decoded = await loadCorsImage(result.thumbnailUrl, signal);
+          const thumbnailUrl = commonsHttpUrl(result.thumbnailUrl);
+          if (!thumbnailUrl)
+            throw new Error("Commons returned an unsafe image URL.");
+          decoded = await loadCorsImage(thumbnailUrl, signal);
         }
         return {
           image: decoded,
@@ -600,6 +627,7 @@ export function createResynthesisController({
   });
   listen(by("resynthesis-run"), "click", () => {
     if (isActive() && !mutatingWeights) {
+      photoError = "";
       explain("");
       void model.start(getParameters());
     }
@@ -611,7 +639,10 @@ export function createResynthesisController({
     }
   });
   listen(by("resynthesis-reset"), "click", () => {
-    if (isActive()) model.reset();
+    if (isActive()) {
+      photoError = "";
+      model.reset();
+    }
   });
   return {
     update,

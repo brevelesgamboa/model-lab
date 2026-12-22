@@ -2,6 +2,7 @@ import { createCanvas, releaseCanvas, drawStudyHud } from "./baseline.js";
 import { BUILTIN_CONDITIONING_IDS } from "./builtin-conditioning.js";
 import { NeuralWorkerClient, isNeuralCancellation } from "./worker-client.js";
 import { isVerboseResynthesisLogging } from "./worker-diagnostics.js";
+import { applyRescueBlend } from "./rescue-blend.js";
 const MAX_UNCAPTURED_ERRORS = 20;
 export function resolveConditioningPresetId(priorPreset) {
   return BUILTIN_CONDITIONING_IDS.includes(priorPreset)
@@ -302,18 +303,25 @@ export class NeuralVaeEngine {
         original = this.reference
           .getContext("2d")
           .getImageData(0, 0, width, height),
-        rescue = Math.min(
-          1,
-          Math.max(0, Number(parameters.originalRescue ?? 25) / 100),
-        );
+        rescuePercent = Math.min(
+          100,
+          Math.max(0, Number(parameters.originalRescue ?? 25)),
+        ),
+        rescueMode =
+          parameters.rescueMode === "frequency" ? "frequency" : "linear",
+        toneAnchor = parameters.toneAnchor === true,
+        blended = applyRescueBlend(result.data, original.data, width, height, {
+          originalRescue: rescuePercent,
+          rescueMode,
+          toneAnchor,
+        });
       delta = this.canvasFactory(width, height);
       const deltaContext = delta.getContext("2d"),
         drift = deltaContext.createImageData(width, height);
       let squaredError = 0;
-      for (let i = 0; i < result.data.length; i += 4) {
+      for (let i = 0; i < blended.length; i += 4) {
         for (let c = 0; c < 3; c++) {
-          result.data[i + c] =
-            result.data[i + c] * (1 - rescue) + original.data[i + c] * rescue;
+          result.data[i + c] = blended[i + c];
           drift.data[i + c] = Math.min(
             255,
             Math.abs(result.data[i + c] - original.data[i + c]) * 4,
@@ -332,7 +340,9 @@ export class NeuralVaeEngine {
         pass,
         mse,
         psnrDb: mse === 0 ? Infinity : 10 * Math.log10(255 ** 2 / mse),
-        originalRescue: parameters.originalRescue ?? 25,
+        originalRescue: rescuePercent,
+        rescueMode,
+        toneAnchor,
         hudOverlay: parameters.hudOverlay ?? "off",
         ...(reply.lcm ? { lcm: structuredClone(reply.lcm) } : {}),
       });

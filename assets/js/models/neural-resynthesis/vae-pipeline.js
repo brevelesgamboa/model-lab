@@ -1,4 +1,5 @@
 import { strictWebGpuSessionOptions } from "./session-pipeline.js";
+import { isNeuralCancellation } from "./worker-client.js";
 import {
   addNoise,
   buildAlphasCumprod,
@@ -15,7 +16,7 @@ import {
   toTensorData,
 } from "./tensor-utils.js";
 import { prepareGraphBytes } from "./posterior-mean.js";
-export const neuralAbort = () =>
+const neuralAbort = () =>
   new DOMException("Neural operation cancelled.", "AbortError");
 const shape = (entry) => entry?.dims ?? entry?.shape;
 function tensorSpec(entry, dims) {
@@ -192,25 +193,40 @@ export function validateSessionContract(session, contract, roleLabel = "VAE") {
 // overlap. All inputs/outputs and session releases are owned here; source file
 // buffers are never posted to the UI thread. Only vae_encoder bytes are cached
 // in worker memory for multi-pass runs and cleared unconditionally in dispose().
-export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
-  const graphByteCache = new Map();
+export function createVaePipeline({
+  loader,
+  getRuntime,
+  onProgress,
+  graphByteCache = new Map(),
+} = {}) {
   let selection,
     environment,
     active,
     verboseLogging = false,
     closed = false,
     epoch = 0,
-    disposal;
+    disposal,
+    fatalFailure,
+    fatalCleanup;
   const check = (token) => {
     if (closed || token !== epoch) throw neuralAbort();
+    if (fatalFailure) throw fatalFailure;
   };
   async function ownedOperation(fn) {
     if (closed) throw neuralAbort();
+    if (fatalFailure) throw fatalFailure;
     if (active) throw new Error("A neural operation is already running.");
     const task = Promise.resolve().then(fn);
     active = task;
     try {
       return await task;
+    } catch (error) {
+      // fn owns session/tensor cleanup: its rejection follows awaited release.
+      if (!isNeuralCancellation(error)) {
+        fatalFailure ??= error;
+        graphByteCache.clear();
+      }
+      throw error;
     } finally {
       if (active === task) active = null;
     }
@@ -222,7 +238,7 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
     const roleLabel = role === "unet" ? "UNet" : "VAE";
     const cacheable = role === "vae_encoder";
     const cacheKey = `${selection.id}:${graph.id}:${graph.source?.sha256 ?? ""}:${graph.contract?.transform?.kind ?? ""}`;
-    let session;
+    let session, operationError;
     try {
       const cached = cacheable && graphByteCache.has(cacheKey);
       onProgress?.({ phase: "loading-session", role, cached });
@@ -319,6 +335,9 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
       check(token);
       validateSessionContract(session, graph.contract, roleLabel);
       return await runWithSession(session, runtime, role);
+    } catch (error) {
+      operationError = error;
+      throw error;
     } finally {
       const cleanupErrors = [];
       if (session) {
@@ -338,7 +357,10 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
       }
       if (cleanupErrors.length)
         throw Object.assign(
-          new AggregateError(cleanupErrors, "VAE resource cleanup failed."),
+          new AggregateError(
+            [...(operationError ? [operationError] : []), ...cleanupErrors],
+            "VAE resource cleanup failed.",
+          ),
           { code: "NEURAL_CLEANUP_FAILED" },
         );
     }
@@ -410,7 +432,8 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
         timestepSpec = byName("timestep"),
         condSpec = byName("encoder_hidden_states"),
         outputSpec = graph.contract.outputs[0];
-      let condTensor;
+      let condTensor, operationError;
+      const cleanupErrors = [];
       let sample = initialSample;
       try {
         condTensor = new runtime.Tensor(
@@ -485,19 +508,31 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
             ])) {
               try {
                 await tensor?.dispose?.();
-              } catch {
-                /* Continue releasing remaining step tensors. */
+              } catch (error) {
+                cleanupErrors.push(error);
               }
             }
           }
+          if (cleanupErrors.length) break;
         }
         return sample;
+      } catch (error) {
+        operationError = error;
+        throw error;
       } finally {
         try {
           await condTensor?.dispose?.();
-        } catch {
-          /* Continue releasing session. */
+        } catch (error) {
+          cleanupErrors.push(error);
         }
+        if (cleanupErrors.length)
+          throw Object.assign(
+            new AggregateError(
+              [...(operationError ? [operationError] : []), ...cleanupErrors],
+              "UNet tensor cleanup failed.",
+            ),
+            { code: "NEURAL_CLEANUP_FAILED" },
+          );
       }
     });
   }
@@ -674,6 +709,20 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
     },
     cancel() {
       epoch++;
+    },
+    fail(error) {
+      // Separate fatal state from explicit cancellation: a user's Cancel must
+      // still fence publication as AbortError, including a concurrent loss.
+      fatalFailure ??= error;
+      const pending = active;
+      return (fatalCleanup ??= (async () => {
+        try {
+          await pending;
+        } catch {
+          /* The operation owns release; fatal cleanup only drops JS bytes. */
+        }
+        graphByteCache.clear();
+      })());
     },
     dispose() {
       if (disposal) return disposal;

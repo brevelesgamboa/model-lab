@@ -61,6 +61,94 @@ function commonsResponse(
   };
 }
 
+test("Commons rejects unsafe image/source URLs while valid Wikimedia HTTPS results remain usable", async ({
+  page,
+}) => {
+  const response = commonsResponse("Safe");
+  response.query.pages = response.query.pages.slice(0, 1);
+  const info = response.query.pages[0].imageinfo[0];
+  info.url = info.thumburl =
+    "https://upload.wikimedia.org/wikipedia/commons/test-study.png";
+  info.descriptionurl = "javascript:alert('unsafe source')";
+  for (const [index, url] of [
+    "javascript:alert(1)",
+    "data:image/svg+xml,<svg/>",
+    "blob:https://example.test/id",
+    "https://",
+  ].entries()) {
+    response.query.pages.push({
+      title: `File:Unsafe-${index}.png`,
+      imageinfo: [
+        {
+          ...info,
+          url,
+          thumburl: url,
+        },
+      ],
+    });
+  }
+  await page.route("https://commons.wikimedia.org/w/api.php?*", (route) =>
+    route.fulfill({ json: response }),
+  );
+  await page.route("https://upload.wikimedia.org/**", (route) =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      headers: { "access-control-allow-origin": "*" },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24"><rect width="32" height="24" fill="teal"/></svg>',
+    }),
+  );
+  await openLab(page);
+  await page.locator(".resynthesis-commons summary").click();
+  await page.locator("#resynthesis-commons-input").fill("safe URLs");
+  await page.locator("#resynthesis-commons-input").press("Enter");
+  const card = page.locator(".resynthesis-commons-card");
+  await expect(card).toHaveCount(1);
+  await expect(card.locator("img")).toHaveAttribute("src", info.thumburl);
+  await expect(
+    card.getByRole("link", { name: "Source", exact: true }),
+  ).toHaveAttribute("href", /^https:\/\/commons\.wikimedia\.org\/wiki\//);
+  await card.getByRole("button", { name: "Use", exact: true }).click();
+  await expect(page.locator("#resynthesis-status")).toContainText(
+    "Safe-0.png · 4/4 passes",
+  );
+  await expect(page.locator("#resynthesis-attribution a")).toHaveAttribute(
+    "href",
+    /^https:\/\/commons\.wikimedia\.org\/wiki\//,
+  );
+});
+
+test("failed Commons image loading preserves the source and restores Run/Reset without erasing its error", async ({
+  page,
+}) => {
+  const response = commonsResponse("Broken", "https://example.test/broken.png");
+  for (const item of response.query.pages)
+    item.imageinfo[0].thumburl = "https://example.test/broken-thumb.png";
+  await page.route("https://commons.wikimedia.org/w/api.php?*", (route) =>
+    route.fulfill({ json: response }),
+  );
+  await page.route("https://example.test/broken*.png", (route) =>
+    route.abort(),
+  );
+  await openLab(page);
+  const before = await pixels(page);
+  await page.locator(".resynthesis-commons summary").click();
+  await page.locator("#resynthesis-commons-input").fill("broken image");
+  await page.locator("#resynthesis-commons-input").press("Enter");
+  await page
+    .locator(".resynthesis-commons-card")
+    .first()
+    .getByRole("button", { name: "Use", exact: true })
+    .click();
+  const status = page.locator("#resynthesis-status");
+  await expect(status).toHaveText("Could not load this image with CORS.");
+  await expect(page.locator("#resynthesis-run")).toBeEnabled();
+  await expect(page.locator("#resynthesis-reset")).toBeEnabled();
+  await expect(status).toHaveText("Could not load this image with CORS.");
+  expect(await pixels(page)).toBe(before);
+  await page.locator("#resynthesis-run").click();
+  await expect(status).toContainText("Geometry study · 4/4 passes");
+});
+
 test("Commons browser shares free-text, Enter, license filters, quick searches and source attribution", async ({
   page,
 }) => {

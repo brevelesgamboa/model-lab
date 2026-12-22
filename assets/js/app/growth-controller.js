@@ -12,7 +12,7 @@ import { rhythmController } from "../core/rhythm-controller.js";
 import { drawPhotoCover } from "../models/neural-growth/photo-guide.js";
 import { BRUSH_PATTERNS, hasPatternScale, shouldSeedDormantBrush } from "../models/neural-growth/brush-patterns.js";
 import { resolveFullResImageUrl } from "../core/commons-search.js";
-import { createCommonsBrowser } from "./commons-browser.js";
+import { commonsHttpUrl, createCommonsBrowser } from "./commons-browser.js";
 
 const FAVORITES_KEY = "latent-field:growth-favorites";
 const RECENTS_KEY = "latent-field:growth-recents";
@@ -864,12 +864,14 @@ export function createGrowthController({
     let resolvedUrl = null;
     try {
       try {
-        resolvedUrl = await resolveFullResImageUrl(result, { signal: request.signal });
+        resolvedUrl = commonsHttpUrl(await resolveFullResImageUrl(result, { signal: request.signal }));
+        if (!resolvedUrl) throw new Error("Commons returned an unsafe image URL.");
         image = await loadRemoteGuideImage(resolvedUrl, request.signal);
       } catch (error) {
         if (request.signal.aborted || error?.name === "AbortError") throw error;
-        if (!result.thumbnailUrl || result.thumbnailUrl === resolvedUrl) throw error;
-        image = await loadRemoteGuideImage(result.thumbnailUrl, request.signal);
+        const thumbnailUrl = commonsHttpUrl(result.thumbnailUrl);
+        if (!thumbnailUrl || thumbnailUrl === resolvedUrl) throw error;
+        image = await loadRemoteGuideImage(thumbnailUrl, request.signal);
       }
       if (request.signal.aborted || revision !== photoRevision || activeModel() !== model || disposed) return;
       await applyGuidePhoto(image, revision, { preserveAnchor: true });

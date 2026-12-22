@@ -1,4 +1,7 @@
 const LOG_LEVELS = ["log", "info", "warn", "error", "debug"];
+const ORT_SEVERITIES = new Set(["I", "V", "W", "E", "F"]);
+const ORT_SEVERITY_PATTERN = /\[([IVWEF]):onnxruntime:/i;
+const ANSI_PATTERN = /\u001b\[[0-9;:]*m/g;
 const MAX_LOG_LINES = 400;
 const MAX_PLACEMENT_LINES = 40;
 const MAX_LINE_LENGTH = 8192;
@@ -13,6 +16,13 @@ const ERROR_FIELDS = [
   "sourceSha256",
   "transformIdentity",
 ];
+
+export function parseOrtSeverity(message) {
+  const match = String(message ?? "")
+    .replace(ANSI_PATTERN, "")
+    .match(ORT_SEVERITY_PATTERN);
+  return match ? match[1].toUpperCase() : null;
+}
 
 export function isVerboseResynthesisLogging(
   search = globalThis.location?.search || "",
@@ -72,7 +82,13 @@ export function createWorkerConsoleCapture({
             .map((value) => consoleValue(value))
             .join(" ")
             .slice(0, lineLimit);
-          const entry = { level, message };
+          // level is the console METHOD, not ORT's [I/V/W/E/F:...] severity.
+          // ORT can print informational/warning messages through console.error.
+          const entry = {
+            level,
+            ortSeverity: parseOrtSeverity(message),
+            message,
+          };
           lines.push(entry);
           if (lines.length > limit) lines.shift();
           if (PLACEMENT_PATTERN.test(message)) {
@@ -130,10 +146,20 @@ function sanitizeDeviceLost(value) {
 
 function sanitizeLogLines(entries, maxLines) {
   if (!Array.isArray(entries)) return [];
-  return entries.slice(-maxLines).map((line) => ({
-    level: String(line.level || "log"),
-    message: String(line.message || "").slice(0, MAX_LINE_LENGTH),
-  }));
+  return entries.slice(-maxLines).map((line) => {
+    const message = String(line.message || "").slice(0, MAX_LINE_LENGTH);
+    const rawSeverity =
+      typeof line.ortSeverity === "string"
+        ? line.ortSeverity.toUpperCase()
+        : null;
+    return {
+      level: String(line.level || "log"),
+      ortSeverity: ORT_SEVERITIES.has(rawSeverity)
+        ? rawSeverity
+        : parseOrtSeverity(message),
+      message,
+    };
+  });
 }
 
 export function serializeNeuralError(error, context = {}) {

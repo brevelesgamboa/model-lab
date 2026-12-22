@@ -45,7 +45,7 @@ const pipeline = createVaePipeline({
           new Error(`WebGPU device lost: ${reason.message || reason.reason}`),
           { code: "DEVICE_LOST" },
         );
-        pipeline.cancel();
+        void pipeline.fail(deviceFailure);
         post({
           id: activeRequest ?? lastFailedRequestId,
           type: "device-lost",

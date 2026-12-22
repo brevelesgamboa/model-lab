@@ -1,5 +1,25 @@
 import { licenseGroup, searchCommons } from "../core/commons-search.js";
 
+// Commons supplies absolute network URLs. Never pass other schemes to DOM sinks.
+export function commonsHttpUrl(value) {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  )
+    return null;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 // Shared Commons browsing; each mode retains ownership of loading/using images.
 export function createCommonsBrowser({
   form,
@@ -125,7 +145,22 @@ export function createCommonsBrowser({
         signal: current.signal,
       });
       if (!enabled() || current.signal.aborted || token !== sequence) return;
-      items = found;
+      items = found.flatMap((result) => {
+        const thumbnailUrl =
+          commonsHttpUrl(result.thumbnailUrl) ||
+          commonsHttpUrl(result.originalUrl);
+        if (!thumbnailUrl) return [];
+        return [
+          {
+            ...result,
+            thumbnailUrl,
+            originalUrl: commonsHttpUrl(result.originalUrl) || "",
+            descriptionUrl:
+              commonsHttpUrl(result.descriptionUrl) ||
+              `https://commons.wikimedia.org/wiki/${encodeURIComponent(result.pageTitle)}`,
+          },
+        ];
+      });
       renderResults();
     } catch (error) {
       if (!enabled() || current.signal.aborted || token !== sequence) return;

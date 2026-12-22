@@ -76,7 +76,7 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
     1,
     8,
     4,
-    "Maximum LCM inference steps before strength truncation (diffusers LCMScheduler discrete grid).",
+    "Maximum UNet steps. Strength scales both the noise level and step count; below one effective step, only VAE Round-Trip runs.",
   ),
   select(
     "seedMode",
@@ -109,8 +109,32 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
     0,
     100,
     25,
-    "Blend the original working image back into every pass. At 100%, output returns to the original.",
+    "Blend the original working image back into every pass. At 100%, Linear Blend returns the exact original.",
   ),
+  {
+    ...select(
+      "rescueMode",
+      "Rescue Mode",
+      [
+        ["linear", "Linear Blend"],
+        ["frequency", "Frequency-Separated"],
+      ],
+      "linear",
+    ),
+    help: "Frequency-Separated keeps synthesized micro-detail while anchoring low-frequency color, geometry, and lighting (switch to Linear Blend for exact original-pixel bypass at 100%). Neural modes only.",
+  },
+  {
+    ...select(
+      "toneAnchor",
+      "Tone Anchor",
+      [
+        [false, "Off"],
+        [true, "On"],
+      ],
+      false,
+    ),
+    help: "Transfers per-channel RGB mean/std from the original working crop before rescue blending (skips scaling on flat channels; clamps scale to 0.5–2.0). Neural modes only.",
+  },
   select(
     "priorPreset",
     "Prior Preset",
@@ -179,6 +203,8 @@ const COMPUTE_KEYS = new Set([
   "seed",
   "modelResolution",
   "originalRescue",
+  "rescueMode",
+  "toneAnchor",
   "priorPreset",
   "regionMode",
   "cropX",
@@ -238,6 +264,8 @@ export class NeuralResynthesisModel {
           "seed",
           "modelResolution",
           "originalRescue",
+          "rescueMode",
+          "toneAnchor",
           "priorPreset",
         ],
       },
@@ -296,8 +324,7 @@ export class NeuralResynthesisModel {
     this.onStateChange = null;
   }
   get backend() {
-    if (this.processingLabel === "FULL DENOISE")
-      return "WEBGPU / FULL DENOISE";
+    if (this.processingLabel === "FULL DENOISE") return "WEBGPU / FULL DENOISE";
     return this.processingLabel === "VAE ROUND-TRIP"
       ? "WEBGPU / VAE ROUND-TRIP"
       : "WEBGL2 / SHADER BASELINE";
@@ -469,7 +496,6 @@ export class NeuralResynthesisModel {
       job.resolve = resolve;
     });
     this._job = job;
-    this._notify();
     this.processingLabel =
       this.parameters.processingMode === "full-denoise"
         ? "FULL DENOISE"
@@ -479,6 +505,7 @@ export class NeuralResynthesisModel {
     this.fallbackReason = "";
     this._diagnostics = null;
     this.progress = null;
+    this._notify();
     const operation = Promise.resolve(this._retiring)
       .then(async () => {
         if (this._job !== job) return;

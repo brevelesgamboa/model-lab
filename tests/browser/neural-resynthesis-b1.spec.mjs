@@ -168,12 +168,38 @@ test("missing verified VAE pack produces a labelled Shader Baseline fallback wit
   });
   page.on("pageerror", (error) => errors.push(error.message));
   await openLab(page);
+  const resolution = parameter(page, "modelResolution").locator(
+    "input.fine-input",
+  );
+  await parameter(page, "modelResolution").evaluate((element) => {
+    element.closest("details").open = true;
+  });
+  await resolution.fill("75");
   await chooseMode(page, "vae-roundtrip");
+  await expect(resolution).toBeDisabled();
+  await expect(parameter(page, "rescueMode").locator("select")).toBeEnabled();
+  await expect(parameter(page, "toneAnchor").locator("select")).toBeEnabled();
   await page.locator("#resynthesis-run").click();
   await expect(page.locator("#resynthesis-status")).toContainText(
     "Shader fallback:",
   );
   await expect(page.locator("#resynthesis-status")).toContainText("4/4 passes");
+  await expect(page.locator(".resynthesis-badge")).toHaveText(
+    "SHADER BASELINE",
+  );
+  await expect(parameter(page, "processingMode").locator("select")).toHaveValue(
+    "vae-roundtrip",
+  );
+  await expect(page.locator("#resynthesis-mode-help")).toContainText(
+    "Requested VAE Round-Trip · WebGPU; active Shader Baseline fallback",
+  );
+  await expect(page.locator("#resynthesis-mode-help")).toContainText(
+    "active at 75%",
+  );
+  await expect(resolution).toBeEnabled();
+  await expect(resolution).toHaveValue("75");
+  await expect(parameter(page, "rescueMode").locator("select")).toBeDisabled();
+  await expect(parameter(page, "toneAnchor").locator("select")).toBeDisabled();
   await expect(page.locator("#resynthesis-filmstrip button")).toHaveCount(4);
   expect(neuralDownloads).toEqual([]);
   expect(errors).toEqual([]);
@@ -279,6 +305,7 @@ for (const verboseLogging of [false, true]) {
                   ? [
                       {
                         level: "warn",
+                        ortSeverity: null,
                         message:
                           "Fixture node /encoder/mid_block/attentions.0/ConstantOfShape was not assigned to WebGPU",
                       },
@@ -362,6 +389,7 @@ for (const verboseLogging of [false, true]) {
     if (verboseLogging)
       expect(attempt.ortLogs[0]).toEqual({
         level: "warn",
+        ortSeverity: null,
         message:
           "Fixture node /encoder/mid_block/attentions.0/ConstantOfShape was not assigned to WebGPU",
       });

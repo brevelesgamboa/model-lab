@@ -1,5 +1,4 @@
-// LCM scheduler implementing diffusers LCMScheduler discrete consistency
-// sampling with the scaled_linear SD 1.5 beta schedule.
+// Diffusers v0.35.1 LCMScheduler equations and scaled_linear SD 1.5 betas.
 export const NUM_TRAIN_TIMESTEPS = 1000;
 export const ORIGINAL_INFERENCE_STEPS = 50;
 export const BETA_START = 0.00085;
@@ -40,11 +39,14 @@ export function buildAlphasCumprod({
   return alphasCumprod;
 }
 
-// Matches diffusers LCMScheduler:
-//   c = num_train_timesteps // original_inference_steps
-//   lcm_origin_timesteps = [i * c - 1 for i in range(1, original_inference_steps + 1)]
-//   skipping_step = len(lcm_origin_timesteps) // num_inference_steps
-//   timesteps = lcm_origin_timesteps[::-skipping_step][:num_inference_steps]
+// Reference: huggingface/diffusers v0.35.1, scheduling_lcm.py:387-398,448-455.
+// https://github.com/huggingface/diffusers/blob/v0.35.1/src/diffusers/schedulers/scheduling_lcm.py
+// The app budgets E = floor(requested steps * strength) UNet evaluations, retaining
+// its zero-effective-step VAE bypass. For E > 0, this matches the reference call
+// set_timesteps(num_inference_steps=E, strength=strength): shorten the ORIGINAL
+// pool first, reverse it, then select floor(linspace(0, pool.length, E, false)).
+// This wrapper is deliberately distinct from passing the unscaled UI step count
+// to Diffusers. In particular, one requested step bypasses UNet below strength 1.
 export function setLcmTimesteps(
   numInferenceSteps,
   {
@@ -60,6 +62,8 @@ export function setLcmTimesteps(
   )
     throw new RangeError("LCM steps must be an integer from 1 to 8.");
   if (
+    !Number.isInteger(numTrainTimesteps) ||
+    numTrainTimesteps < 1 ||
     !Number.isInteger(originalInferenceSteps) ||
     originalInferenceSteps < numInferenceSteps ||
     originalInferenceSteps > numTrainTimesteps
@@ -72,69 +76,43 @@ export function setLcmTimesteps(
     throw new RangeError("LCM strength must be a finite number from 0 to 1.");
 
   const c = Math.floor(numTrainTimesteps / originalInferenceSteps);
-  if (c < 1)
-    throw new RangeError("Invalid LCM original inference step ratio.");
-  const skippingStep = Math.floor(originalInferenceSteps / numInferenceSteps);
-  if (skippingStep < 1)
-    throw new RangeError("Invalid LCM skipping step for requested steps.");
-
-  if (value === 0) {
-    return {
-      fullTimesteps: [],
-      timesteps: [],
-      tStart: numInferenceSteps,
-      initTimestep: 0,
-      skippingStep,
-      effectiveSteps: 0,
-      bypass: true,
-      reason: "strength-zero",
-    };
-  }
-
-  const origin = new Array(originalInferenceSteps);
-  for (let i = 0; i < originalInferenceSteps; i++) origin[i] = (i + 1) * c - 1;
-  const fullTimesteps = [];
-  for (
-    let idx = origin.length - 1;
-    idx >= 0 && fullTimesteps.length < numInferenceSteps;
-    idx -= skippingStep
-  )
-    fullTimesteps.push(origin[idx]);
-
+  if (c < 1) throw new RangeError("Invalid LCM original inference step ratio.");
+  const effectiveSteps = Math.floor(numInferenceSteps * value);
+  const poolSize = Math.floor(originalInferenceSteps * value);
+  const choose = (length, count) =>
+    Array.from(
+      { length: count },
+      (_, i) => (length - Math.floor((i * length) / count)) * c - 1,
+    );
+  // Diagnostic full-strength schedule; actual timesteps are NOT its tail slice.
+  const fullTimesteps =
+    value === 0 ? [] : choose(originalInferenceSteps, numInferenceSteps);
+  const timesteps = effectiveSteps ? choose(poolSize, effectiveSteps) : [];
   if (
-    fullTimesteps.length !== numInferenceSteps ||
-    new Set(fullTimesteps).size !== fullTimesteps.length ||
-    fullTimesteps.some((t, i) => i > 0 && t >= fullTimesteps[i - 1])
+    poolSize < effectiveSteps ||
+    new Set(timesteps).size !== effectiveSteps ||
+    timesteps.some(
+      (t, i) =>
+        !Number.isInteger(t) ||
+        t < 0 ||
+        t >= numTrainTimesteps ||
+        (i > 0 && t >= timesteps[i - 1]),
+    )
   )
     throw new RangeError("Generated LCM timesteps are invalid or duplicated.");
-
-  const initTimestep = Math.min(
-    Math.floor(numInferenceSteps * value),
-    numInferenceSteps,
-  );
-  const tStart = Math.max(numInferenceSteps - initTimestep, 0);
-  const timesteps = fullTimesteps.slice(tStart);
-  if (!timesteps.length) {
-    return {
-      fullTimesteps,
-      timesteps: [],
-      tStart,
-      initTimestep,
-      skippingStep,
-      effectiveSteps: 0,
-      bypass: true,
-      reason: "effective-steps-zero",
-    };
-  }
   return {
     fullTimesteps,
     timesteps,
-    tStart,
-    initTimestep,
-    skippingStep,
-    effectiveSteps: timesteps.length,
-    bypass: false,
-    reason: null,
+    tStart: numInferenceSteps - effectiveSteps,
+    initTimestep: effectiveSteps,
+    effectiveSteps,
+    bypass: effectiveSteps === 0,
+    reason:
+      value === 0
+        ? "strength-zero"
+        : effectiveSteps === 0
+          ? "effective-steps-zero"
+          : null,
   };
 }
 
@@ -159,11 +137,7 @@ export function addNoise(latents, noise, alphaCumprod) {
     latents.length !== noise.length
   )
     throw new Error("Latents and noise must be equal-length Float32Arrays.");
-  if (
-    !Number.isFinite(alphaCumprod) ||
-    alphaCumprod <= 0 ||
-    alphaCumprod >= 1
-  )
+  if (!Number.isFinite(alphaCumprod) || alphaCumprod <= 0 || alphaCumprod >= 1)
     throw new RangeError("alphaCumprod must lie strictly in (0, 1).");
   const sqrtAlpha = Math.sqrt(alphaCumprod);
   const sqrtOneMinus = Math.sqrt(1 - alphaCumprod);

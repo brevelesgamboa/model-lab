@@ -54,7 +54,7 @@ test("worker capture defaults off and preserves every console argument, receiver
   capture.setEnabled(true);
   consoleRef.warn("captured", object);
   assert.deepEqual(capture.snapshot(), [
-    { level: "warn", message: "captured {marker: 42}" },
+    { level: "warn", ortSeverity: null, message: "captured {marker: 42}" },
   ]);
   capture.setEnabled(false);
   assert.deepEqual(capture.snapshot(), []);
@@ -69,8 +69,16 @@ test("worker console ring retains only the last 400 independent bounded lines", 
   for (let i = 0; i < 450; i++) consoleRef.debug(`line ${i}`);
   const snapshot = capture.snapshot();
   assert.equal(snapshot.length, 400);
-  assert.deepEqual(snapshot[0], { level: "debug", message: "line 50" });
-  assert.deepEqual(snapshot.at(-1), { level: "debug", message: "line 449" });
+  assert.deepEqual(snapshot[0], {
+    level: "debug",
+    ortSeverity: null,
+    message: "line 50",
+  });
+  assert.deepEqual(snapshot.at(-1), {
+    level: "debug",
+    ortSeverity: null,
+    message: "line 449",
+  });
   snapshot[0].message = "mutated";
   snapshot.pop();
   assert.equal(capture.snapshot()[0].message, "line 50");
@@ -164,7 +172,13 @@ test("worker serialization preserves session-create identity and correlation thr
     deviceLost: null,
     deviceOwner: null,
     verboseLogging: true,
-    ortLogs: [{ level: "warn", message: "Missing kernel for node /Gather" }],
+    ortLogs: [
+      {
+        level: "warn",
+        ortSeverity: null,
+        message: "Missing kernel for node /Gather",
+      },
+    ],
     placementLogs: [],
   });
 });
@@ -393,10 +407,57 @@ test("placementLogs retains node placement lines even when ortLogs rolls past 40
     false,
   );
   assert.deepEqual(capture.placementSnapshot(), [
-    { level: "info", message: "All nodes placed on [WebGpuExecutionProvider]" },
-    { level: "info", message: "MemcpyTransformer modified: 0" },
+    {
+      level: "info",
+      ortSeverity: null,
+      message: "All nodes placed on [WebGpuExecutionProvider]",
+    },
+    {
+      level: "info",
+      ortSeverity: null,
+      message: "MemcpyTransformer modified: 0",
+    },
   ]);
   capture.setEnabled(false);
   assert.deepEqual(capture.placementSnapshot(), []);
+  capture.restore();
+});
+
+test("worker console capture separates console level from parsed ORT severity", () => {
+  const { consoleRef } = mockConsole(),
+    capture = createWorkerConsoleCapture({ consoleRef, enabled: true });
+  for (const severity of ["I", "V", "W", "E", "F"]) {
+    consoleRef.error(
+      `\u001b[0;93m2026-12-22 12:00:00 [${severity}:onnxruntime:, run] msg ${severity}\u001b[0m`,
+    );
+  }
+  consoleRef.warn("[W:onnxruntime:Default, session] warn msg");
+  consoleRef.error("plain console error");
+  const snapshot = capture.snapshot();
+  assert.deepEqual(
+    snapshot.slice(0, 5).map(({ level, ortSeverity }) => ({
+      level,
+      ortSeverity,
+    })),
+    ["I", "V", "W", "E", "F"].map((ortSeverity) => ({
+      level: "error",
+      ortSeverity,
+    })),
+  );
+  assert.equal(snapshot[5].level, "warn");
+  assert.equal(snapshot[5].ortSeverity, "W");
+  assert.equal(snapshot[6].level, "error");
+  assert.equal(snapshot[6].ortSeverity, null);
+  const serialized = serializeNeuralError(new Error("boom"), {
+    verboseLogging: true,
+    ortLogs: [
+      {
+        level: "error",
+        message: "2026-12-22 [W:onnxruntime:, run] warning via stderr",
+      },
+    ],
+  });
+  assert.equal(serialized.ortLogs[0].level, "error");
+  assert.equal(serialized.ortLogs[0].ortSeverity, "W");
   capture.restore();
 });

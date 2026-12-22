@@ -55,7 +55,7 @@ npm run test:browser
 
 ---
 
-## Neural Re-Synthesis · Milestone B1
+## Neural Re-Synthesis · Milestones B1 + B2
 
 Select **Neural Re-Synthesis** in Lab. Geometry, Still Life, and Fine Lines are
 small original MIT-licensed SVG studies served locally; no weight download is
@@ -77,12 +77,22 @@ models cancels it and clears its source/history to release resources. PNG export
 inspection at its native processing dimensions. GIF, Saved Runs, and larger
 inference exports are disabled for this session-only mode.
 
-**Processing Mode** selects Shader Baseline or **VAE Round-Trip · WebGPU**.
-The latter always fits/pads the working input to **512 × 512**, then removes
-padding and restores its working aspect ratio. The percentage resolution
-control applies only to Shader Baseline. A VAE reconstructs the image; it does
-not denoise with a UNet or consume the Prior Preset embedding slot.
-**Full Denoise stays disabled until B2.**
+**Processing Mode** selects Shader Baseline, **VAE Round-Trip · WebGPU**, or
+**Full Denoise · WebGPU (B2)**. Both neural modes fit/pad the working input to
+**512 × 512**, then remove padding and restore its working aspect ratio.
+The percentage resolution control applies to Shader Baseline, including an
+explicitly labelled Shader Baseline fallback. VAE Round-Trip reconstructs the
+image without a UNet or Prior Preset; Full Denoise applies LCM denoising with
+the selected bundled conditioning embedding. Run Passes owns a finite job:
+CLOCK and tab visibility affect viewport drawing, while explicit Pause finishes
+the active pass and Resume continues the remaining passes.
+
+Neural Re-Synthesis and Neural Growth Photo Guide share one Wikimedia Commons
+browser: free-text/Enter search, license filters, quick searches, and attributed
+result cards. Re-Synthesis offers Still Life, Architecture, Landscape, and
+Portrait chips. Review each image's source and license. Weight mutations disable
+the browser and cancel stale searches/selections; only HTTP(S) result URLs are
+accepted.
 
 The **Weights** drawer downloads the explicitly requested, pinned
 `SimianLuo/LCM_Dreamshaper_v7` encoder/decoder pair (334,869,412 bytes), or imports
@@ -99,21 +109,33 @@ removal preserve committed packs. Legacy v1 imports remain visible but cannot
 execute until revalidated as v2. Checksums verify integrity, not publisher identity.
 Actual session tensor names, dtypes and dimensions are checked separately on Run.
 
+The B2 catalog entry adds the pinned `skillsafeai/dreamshaper-8-lcm-onnx-webgpu`
+`int8/unet_int8.onnx` (861,356,871 bytes), reusing the exact SimianLuo VAEs
+as Option A. Its manifest is `dreamshaper-8-lcm-b2.json`; total unique pack bytes
+are **1,196,226,283 (~1.2 GB)**. Upgrading from B1 needs approximately **861 MB
+plus storage headroom**, rather than another copy of the VAEs. OPFS replacement
+retains the previous usable pack until commit; approximately 20 MB free is not
+enough for a new UNet. The drawer reports insufficient headroom before fetching.
+File size is not working RAM: standalone UNet execution measured approximately
+**2.2 GB RSS**, and browser/session memory depends on the driver and workload.
+
 The pinned encoder originally samples its posterior. A narrowly pinned,
 checksum-verified in-memory graph adaptation replaces its random-normal node
 with scalar zero, yielding the posterior mean; original cached bytes remain
 unchanged. Both B1 graphs use **raw latents**: factor `0.18215` is declared per
 artifact, with no extra multiplication/division for this same-repository pair.
 The later DreamShaper 8 decoder has different scaling ownership and is not used
-by B1. Encoder and decoder sessions load/run/release sequentially, on one
-validated WebGPU device. The isolated worker uses ORT 1.27 with CPU EP fallback
+by B1 or B2 Option A. Encoder, UNet (B2), and decoder sessions load/run/release
+sequentially; ORT owns their devices after hardware-adapter preflight. The
+isolated worker uses ORT 1.27 with CPU EP fallback
 disabled. Its asyncify WASM support binary remains necessary glue; no CPU/WASM
 neural fallback is available. Unsupported providers/contracts produce an explicit
 Shader Baseline fallback reason. User cancellation and stale replies do not.
 Session and worker release must finish before replacement allocation.
 
 Four real float32 `[1,77,768]` conditioning assets total **946,176 bytes** and
-reserve a zero-text B2 slot. Empty Prompt is the CLIP output for `""`, not zeros.
+provide B2 conditioning without a text encoder download. Empty Prompt is the
+CLIP output for `""`, not zeros.
 They are not loaded or applied by VAE Round-Trip. Provenance, prompts, tokenizer
 IDs, source checksums and exact generator package versions are recorded in
 `assets/embeddings/neural-resynthesis/manifest.json` and `NOTICE.md`.
@@ -130,11 +152,26 @@ inference. Existing TFJS/Inception, depth and MI-GAN runtime behavior is retaine
 Retired DigiFace/Dream records and thumbnails remain available and open this lab
 with safe defaults.
 
-B2 remains a separate gate: reverify DreamShaper 8 LCM source pins and file sizes,
-then implement its scheduler (`sigma_data=0.5`, `timestep_scaling=10`,
-`scaled_linear` betas `0.00085..0.012`, timesteps `[999,759,499,259]`, no guidance).
-Its optional int8 folder and mixed decoder require independent measurements;
-AdcSR is deferred. This implementation makes no Full Denoise performance claim.
+B2 uses Diffusers **v0.35.1** LCMScheduler equations (`sigma_data=0.5`,
+`timestep_scaling=10`, `scaled_linear` betas `0.00085..0.012`, no guidance).
+At strength 1, four steps select `[999,759,499,259]`. The app preserves its
+effective-step budget `E=floor(steps*strength)`: for E>0 it uses the reference
+`set_timesteps(E, strength)` original pool and evenly spaced indices. This is
+distinct from passing the unscaled UI step count to Diffusers. Strength 0 or E=0
+bypasses the UNet; one requested step therefore needs strength 1. JS noise is
+deterministic per seed/pass, but is not PyTorch RNG bit-identical.
+
+Reference Firefox 162 / Radeon 680M verification placed **252 encoder / 2192
+UNet / 330 decoder** nodes on WebGPU with zero Memcpy modifications. The fresh
+post-audit four-pass run measured **46.524 / 33.179 / 38.616 / 31.264 seconds**
+with `ignoreBlocklist=false` and encoder byte cache hits on passes 2–4.
+These are hardware-specific observations, not a
+performance guarantee. `verification/neural-resynthesis/run-firefox-b2-smoke.mjs`
+rechecks placement, continuous four-pass execution with zero Resume clicks,
+device errors, cancellation, and release before switching to Folded Fractal.
+It requires Firefox 162 and reports the explicit `--ignore-blocklist` setting;
+portrait checks run only when a local `--portrait FILE` is supplied and are
+otherwise reported skipped. AdcSR remains deferred.
 
 ## Project Structure
 

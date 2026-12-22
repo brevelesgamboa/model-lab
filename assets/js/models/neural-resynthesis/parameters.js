@@ -10,9 +10,12 @@ export const RESYNTHESIS_DEFAULTS = Object.freeze({
   steps: 4,
   seedMode: "fixed",
   seed: 42,
+  rescueMode: "linear",
+  toneAnchor: false,
 });
 const MODES = new Set(["shader-baseline", "vae-roundtrip", "full-denoise"]);
 const SEED_MODES = new Set(["fixed", "per-pass-drift"]);
+const RESCUE_MODES = new Set(["linear", "frequency"]);
 const PRIORS = new Set([
   "balanced",
   "structure",
@@ -41,5 +44,9 @@ export function normalizeResynthesisParameters(parameters = {}) {
       ? parameters.seedMode
       : "fixed",
     seed: Math.trunc(seedRaw) >>> 0,
+    rescueMode: RESCUE_MODES.has(parameters.rescueMode)
+      ? parameters.rescueMode
+      : "linear",
+    toneAnchor: parameters.toneAnchor === true,
   };
 }

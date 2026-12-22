@@ -29,16 +29,19 @@ test("buildAlphasCumprod matches scaled_linear SD 1.5 beta schedule", () => {
   }
 });
 
-test("setLcmTimesteps matches diffusers LCMScheduler discrete grid for steps 1..8", () => {
+test("setLcmTimesteps matches independent Diffusers v0.35.1 fixtures for steps 1..8", () => {
+  // Reference outputs: LCMScheduler(beta_schedule='scaled_linear',
+  // beta_start=.00085, beta_end=.012).set_timesteps(N, strength=1).
+  // v0.35.1 scheduling_lcm.py:448-455, not a second JS implementation.
   const expected = {
     1: [999],
     2: [999, 499],
-    3: [999, 679, 359],
-    4: [999, 759, 519, 279],
+    3: [999, 679, 339],
+    4: [999, 759, 499, 259],
     5: [999, 799, 599, 399, 199],
-    6: [999, 839, 679, 519, 359, 199],
+    6: [999, 839, 679, 499, 339, 179],
     7: [999, 859, 719, 579, 439, 299, 159],
-    8: [999, 879, 759, 639, 519, 399, 279, 159],
+    8: [999, 879, 759, 639, 499, 379, 259, 139],
   };
   for (const [steps, seq] of Object.entries(expected)) {
     const result = setLcmTimesteps(Number(steps), { strength: 1 });
@@ -46,10 +49,22 @@ test("setLcmTimesteps matches diffusers LCMScheduler discrete grid for steps 1..
     assert.equal(result.bypass, false);
     assert.equal(new Set(result.timesteps).size, result.timesteps.length);
   }
-  const truncated = setLcmTimesteps(4, { strength: 0.55 });
-  assert.deepEqual(truncated.timesteps, [519, 279]);
-  assert.equal(truncated.tStart, 2);
-  assert.equal(truncated.bypass, false);
+  // App budget E=floor(N*.55); reference set_timesteps(E, strength=.55).
+  const strengthFixtures = [
+    [],
+    [539],
+    [539],
+    [539, 279],
+    [539, 279],
+    [539, 359, 179],
+    [539, 359, 179],
+    [539, 419, 279, 139],
+  ];
+  for (let steps = 1; steps <= 8; steps++) {
+    const result = setLcmTimesteps(steps, { strength: 0.55 });
+    assert.deepEqual(result.timesteps, strengthFixtures[steps - 1]);
+    assert.equal(result.effectiveSteps, Math.floor(steps * 0.55));
+  }
 });
 
 test("setLcmTimesteps bypasses cleanly on strength 0 or zero effective steps and guards invalid inputs", () => {
@@ -63,9 +78,46 @@ test("setLcmTimesteps bypasses cleanly on strength 0 or zero effective steps and
   assert.equal(tiny.reason, "effective-steps-zero");
   assert.deepEqual(tiny.timesteps, []);
 
+  for (const [steps, strength, expected] of [
+    [8, 0.019, []],
+    [8, 0.02, []],
+    [8, 0.124999, []],
+    [8, 0.125, [119]],
+    [8, 0.249999, [239]],
+    [8, 0.25, [239, 119]],
+    [4, 0.25, [239]],
+    [1, 0.999999, []],
+    [1, 1, [999]],
+  ])
+    assert.deepEqual(setLcmTimesteps(steps, { strength }).timesteps, expected);
+  for (let steps = 1; steps <= 8; steps++) {
+    for (let percent = 0; percent <= 100; percent++) {
+      const { timesteps } = setLcmTimesteps(steps, { strength: percent / 100 });
+      assert.equal(timesteps.length, Math.floor((steps * percent) / 100));
+      assert.equal(new Set(timesteps).size, timesteps.length);
+      assert.ok(
+        timesteps.every(
+          (t, i) =>
+            Number.isInteger(t) &&
+            t >= 0 &&
+            t < 1000 &&
+            (!i || t < timesteps[i - 1]),
+        ),
+      );
+    }
+  }
+
   assert.throws(() => setLcmTimesteps(0), RangeError);
   assert.throws(() => setLcmTimesteps(9), RangeError);
   assert.throws(() => setLcmTimesteps(2.5), RangeError);
+  assert.throws(
+    () => setLcmTimesteps(1, { numTrainTimesteps: NaN }),
+    RangeError,
+  );
+  assert.throws(
+    () => setLcmTimesteps(1, { numTrainTimesteps: Infinity }),
+    RangeError,
+  );
   assert.throws(() => setLcmTimesteps(4, { strength: -0.1 }), RangeError);
   assert.throws(() => setLcmTimesteps(4, { strength: 1.1 }), RangeError);
   assert.throws(
@@ -318,7 +370,9 @@ test("fullDenoise caches only vae_encoder bytes, clears cache on dispose, enforc
     maxConcurrent = Math.max(maxConcurrent, activeSessions.length);
     if (tag === 2) unetCreates++;
     const spec = manifest.artifacts.find(
-      (a) => a.path === (tag === 1 ? "enc.onnx" : tag === 2 ? "unet.onnx" : "dec.onnx"),
+      (a) =>
+        a.path ===
+        (tag === 1 ? "enc.onnx" : tag === 2 ? "unet.onnx" : "dec.onnx"),
     );
     return {
       inputNames: spec.contract.inputs.map((i) => i.name),
@@ -367,7 +421,9 @@ test("fullDenoise caches only vae_encoder bytes, clears cache on dispose, enforc
             type: "float32",
             dims: [1, 3, 512, 512],
             async getData() {
-              return new Float32Array(3 * 512 * 512).fill(feeds.latent_sample.data[0]);
+              return new Float32Array(3 * 512 * 512).fill(
+                feeds.latent_sample.data[0],
+              );
             },
             dispose() {},
           },
@@ -381,7 +437,12 @@ test("fullDenoise caches only vae_encoder bytes, clears cache on dispose, enforc
   const pipeline = createVaePipeline({
     loader: {
       async inspect() {
-        return { id: "test-b2", verified: true, executionReady: true, manifest };
+        return {
+          id: "test-b2",
+          verified: true,
+          executionReady: true,
+          manifest,
+        };
       },
       async readArtifact(_id, file) {
         reads.set(file, (reads.get(file) || 0) + 1);
@@ -428,7 +489,7 @@ test("fullDenoise caches only vae_encoder bytes, clears cache on dispose, enforc
     seed: 42,
     pass: 1,
   });
-  assert.deepEqual(p1.lcm.timesteps, [519, 279]);
+  assert.deepEqual(p1.lcm.timesteps, [539, 279]);
   assert.equal(p1.lcm.bypass, false);
   const p2 = await pipeline.fullDenoise(image, {
     conditioning,
@@ -445,7 +506,10 @@ test("fullDenoise caches only vae_encoder bytes, clears cache on dispose, enforc
   assert.equal(maxConcurrent, 1);
   assert.equal(
     events.some(
-      (e) => e.phase === "loading-session" && e.role === "vae_encoder" && e.cached === true,
+      (e) =>
+        e.phase === "loading-session" &&
+        e.role === "vae_encoder" &&
+        e.cached === true,
     ),
     true,
   );

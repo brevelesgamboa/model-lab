@@ -18,6 +18,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, firefox } from "@playwright/test";
 import { createStaticServer } from "../../server.mjs";
+import {
+  assertCleanDeviceDiagnostics,
+  createSmokeConsoleMonitor,
+} from "./smoke-diagnostics.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -33,13 +37,14 @@ const B2_MANIFEST_PATH = path.join(
 const HOST = "127.0.0.1";
 const PORT = 8080;
 const BASE_URL = `http://${HOST}:${PORT}`;
+const diagnosticSnapshots = [];
 
 function parseArgs(argv) {
   const options = {
     profileDir: path.join(os.tmpdir(), "model-lab-firefox-b2-profile"),
     b1PackDir: "/tmp/model-lab-b1",
     b2PackDir: "/tmp/model-lab-b2",
-    portraitPath: "/tmp/model-lab-b2/portrait-small-face.jpg",
+    portraitPath: null,
     cropX: 50,
     cropY: 22,
     outDir: "/tmp/model-lab-b2/smoke-outputs",
@@ -53,8 +58,11 @@ function parseArgs(argv) {
     if (arg === "--profile") options.profileDir = argv[++i];
     else if (arg === "--b1-pack-dir") options.b1PackDir = argv[++i];
     else if (arg === "--b2-pack-dir") options.b2PackDir = argv[++i];
-    else if (arg === "--portrait") options.portraitPath = argv[++i];
-    else if (arg === "--crop-x") options.cropX = Number(argv[++i]);
+    else if (arg === "--portrait") {
+      options.portraitPath = argv[++i];
+      if (!options.portraitPath || options.portraitPath.startsWith("--"))
+        throw new Error("--portrait requires a local image file.");
+    } else if (arg === "--crop-x") options.cropX = Number(argv[++i]);
     else if (arg === "--crop-y") options.cropY = Number(argv[++i]);
     else if (arg === "--out-dir") options.outDir = argv[++i];
     else if (arg === "--executable-path") options.executablePath = argv[++i];
@@ -66,7 +74,7 @@ function parseArgs(argv) {
   --profile DIR          Persistent Firefox test profile (default: ${options.profileDir})
   --b1-pack-dir DIR      Dir holding vae_encoder.onnx and vae_decoder.onnx (default: ${options.b1PackDir})
   --b2-pack-dir DIR      Dir holding unet_int8.onnx (default: ${options.b2PackDir})
-  --portrait FILE        Local portrait image for Full Frame vs Focused Crop (default: ${options.portraitPath})
+  --portrait FILE        Optional local portrait for Full Frame vs Focused Crop (otherwise reported skipped)
   --crop-x PCT           Focused Crop X % (default: ${options.cropX})
   --crop-y PCT           Focused Crop Y % (default: ${options.cropY})
   --out-dir DIR          Output directory for PNGs/JSON (default: ${options.outDir})
@@ -218,7 +226,7 @@ async function launchFirefoxContext(
     acceptDownloads: true,
     firefoxUserPrefs: {
       "dom.webgpu.enabled": true,
-      ...(ignoreBlocklist ? { "gfx.webgpu.ignore-blocklist": true } : {}),
+      "gfx.webgpu.ignore-blocklist": ignoreBlocklist === true,
     },
   });
 }
@@ -274,7 +282,9 @@ async function exportDiagnostics(page, filepath) {
   await page.locator("#resynthesis-diagnostics").click();
   const download = await dl;
   await download.saveAs(filepath);
-  return JSON.parse(await readFile(filepath, "utf8"));
+  const diagnostics = JSON.parse(await readFile(filepath, "utf8"));
+  diagnosticSnapshots.push({ filepath, diagnostics });
+  return diagnostics;
 }
 
 async function exportPng(page, filepath) {
@@ -535,6 +545,8 @@ async function runAndWait(
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  if (options.portraitPath && !(await stat(options.portraitPath)).isFile())
+    throw new Error(`Portrait is not a file: ${options.portraitPath}`);
   await mkdir(options.outDir, { recursive: true });
   const b1Manifest = JSON.parse(await readFile(B1_MANIFEST_PATH, "utf8"));
   const b2Manifest = JSON.parse(await readFile(B2_MANIFEST_PATH, "utf8"));
@@ -544,7 +556,7 @@ async function main() {
   const consoleErrors = [];
   const ortErrors = [];
   const pageErrors = [];
-  let inOrtShaderDump = false;
+  const consoleMonitor = createSmokeConsoleMonitor();
   let peakRss = { rssMb: 0, procs: 0 };
   const rssTimer = setInterval(async () => {
     const s = await sampleProfileRssMb(options.profileDir);
@@ -560,7 +572,10 @@ async function main() {
       headless: options.headless,
       ignoreBlocklist: options.ignoreBlocklist,
     });
-    let page = context.pages()[0] || (await context.newPage());
+    const page = context.pages()[0] || (await context.newPage());
+    const browserVersion = context.browser().version();
+    if (!/^162(?:\.|$)/.test(browserVersion))
+      throw new Error(`Firefox 162 is required; got ${browserVersion}.`);
     await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) =>
       route.abort(),
     );
@@ -570,28 +585,7 @@ async function main() {
     });
 
     // 1. Hardware adapter check.
-    let adapter = await probeHardwareAdapter(page);
-    if (
-      !adapter.ok &&
-      adapter.reason === "requestAdapter returned null" &&
-      !options.ignoreBlocklist
-    ) {
-      await context.close();
-      context = await launchFirefoxContext(options.profileDir, {
-        executablePath,
-        headless: options.headless,
-        ignoreBlocklist: true,
-      });
-      page = context.pages()[0] || (await context.newPage());
-      await page.route(/fonts\.(googleapis|gstatic)\.com/, (route) =>
-        route.abort(),
-      );
-      await page.goto(`${BASE_URL}/?resynthesisLog=verbose#lab`);
-      await expect(page.locator("#render-state")).toHaveText("FRAME READY", {
-        timeout: 30_000,
-      });
-      adapter = await probeHardwareAdapter(page);
-    }
+    const adapter = await probeHardwareAdapter(page);
     if (!adapter.ok)
       throw new Error(`Hardware WebGPU gate failed: ${adapter.reason}`);
     if (!adapter.shaderF16)
@@ -599,23 +593,9 @@ async function main() {
 
     page.on("pageerror", (error) => pageErrors.push(error.message));
     page.on("console", (msg) => {
-      if (msg.type() !== "error") return;
-      const text = msg.text().replace(/\u001b\[[0-9;]*m/g, "");
-      if (/^=== WebGPU Shader code .* Start ===/.test(text)) {
-        inOrtShaderDump = true;
-        return;
-      }
-      if (/^=== WebGPU Shader code .* End ===/.test(text)) {
-        inOrtShaderDump = false;
-        return;
-      }
-      if (inOrtShaderDump || text === "") return;
-      if (/^\d{4}-\d{2}-\d{2} .* \[(?:I|V|W):onnxruntime:/.test(text)) return;
-      if (/^\d{4}-\d{2}-\d{2} .* \[(?:E|F):onnxruntime:/.test(text)) {
-        ortErrors.push(text);
-        return;
-      }
-      consoleErrors.push(text);
+      const failure = consoleMonitor.capture(msg.type(), msg.text());
+      if (failure?.kind === "ort") ortErrors.push(failure.message);
+      else if (failure) consoleErrors.push(failure.message);
     });
 
     await page.locator("#model-select").selectOption("neural-resynthesis");
@@ -727,12 +707,11 @@ async function main() {
       );
 
     // 4. Portrait Full Frame vs Focused Crop.
-    let portraitSummary = null;
-    const portraitExists = await stat(options.portraitPath).then(
-      () => true,
-      () => false,
-    );
-    if (portraitExists) {
+    let portraitSummary = {
+      status: "skipped",
+      reason: "--portrait not provided",
+    };
+    if (options.portraitPath) {
       await page
         .locator("#resynthesis-image")
         .setInputFiles(options.portraitPath);
@@ -764,6 +743,7 @@ async function main() {
       if (pFullStats.stdLum < 2 || pCropStats.stdLum < 2)
         throw new Error("Portrait output appears blank/solid.");
       portraitSummary = {
+        status: "passed",
         fullFrame: {
           pass0: pFullDiag.metrics.passes[0],
           stats: pFullStats,
@@ -888,13 +868,31 @@ async function main() {
       timeout: 30_000,
     });
 
+    for (const { filepath, diagnostics } of diagnosticSnapshots)
+      assertCleanDeviceDiagnostics(diagnostics, filepath);
     if (consoleErrors.length || ortErrors.length || pageErrors.length)
       throw new Error(
         `Runtime errors detected: consoleErrors=${JSON.stringify(consoleErrors)} ortErrors=${JSON.stringify(ortErrors)} pageErrors=${JSON.stringify(pageErrors)}`,
       );
 
     const summary = {
-      browserVersion: context.browser().version(),
+      browserVersion,
+      ignoreBlocklist: options.ignoreBlocklist,
+      errorFilter: {
+        allConsoleChannels: true,
+        scanBeforeExclusions: true,
+        ...consoleMonitor.snapshot(),
+      },
+      deviceDiagnostics: {
+        checkedSnapshots: diagnosticSnapshots.length,
+        uncapturedErrors: diagnosticSnapshots.flatMap(
+          ({ diagnostics }) => diagnostics.uncapturedErrors,
+        ),
+        deviceLost:
+          diagnosticSnapshots.find(
+            ({ diagnostics }) => diagnostics.deviceLost !== null,
+          )?.diagnostics.deviceLost ?? null,
+      },
       adapter,
       storageReport,
       peakProfileRss: peakRss,

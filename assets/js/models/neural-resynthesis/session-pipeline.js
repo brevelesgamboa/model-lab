@@ -63,12 +63,13 @@ export function strictWebGpuSessionOptions(
       : {}),
   };
 }
-export function disposeTensorValues(outputs, excluded = new Set()) {
+function disposeTensorValues(outputs, excluded = new Set()) {
   for (const value of new Set(Object.values(outputs || {})))
     if (!excluded.has(value)) value?.dispose?.();
 }
 // Owns sessions, never inputs. Cancellation fences publication; release waits
 // for active ORT execution, which cannot safely be interrupted by destroying it.
+// Legacy session owner retained for unit tests; production uses createVaePipeline.
 export function createSessionPipeline({
   getRuntime,
   enabled = false,
