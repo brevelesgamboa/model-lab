@@ -1,8 +1,6 @@
 import { decodeLocalImage, loadCorsImage } from "../core/image-source.js";
-import {
-  searchCommons,
-  resolveFullResImageUrl,
-} from "../core/commons-search.js";
+import { resolveFullResImageUrl } from "../core/commons-search.js";
+import { createCommonsBrowser } from "./commons-browser.js";
 import {
   PackLoader,
   pickLocalFolder,
@@ -47,7 +45,6 @@ export function createResynthesisController({
     weightRevision = 0,
     revision = 0,
     photoRequest,
-    searchRequest,
     weightRequest;
   let pendingPhoto = false,
     model,
@@ -173,13 +170,14 @@ export function createResynthesisController({
     } else if (wasActive) {
       revision++;
       photoRequest?.abort();
-      searchRequest?.abort();
+      commonsBrowser.cancel();
       weightRequest?.abort();
       pendingPhoto = false;
       model?.pause();
       if (renderHandle !== null) cancelAnimationFrame(renderHandle);
       renderHandle = null;
     }
+    commonsBrowser.update();
     filmstrip();
   }
   function explain(message) {
@@ -201,6 +199,7 @@ export function createResynthesisController({
       resource = await load(signal);
       if (
         !isActive() ||
+        mutatingWeights ||
         getModel() !== target ||
         token !== revision ||
         signal.aborted
@@ -245,88 +244,50 @@ export function createResynthesisController({
       { attribution: "Original gl-bench procedural study · MIT" },
     );
   }
-  async function search(query) {
-    searchRequest?.abort();
-    const request = (searchRequest = new AbortController());
-    by("resynthesis-commons-status").textContent =
-      "Searching Wikimedia Commons…";
-    try {
-      const results = await searchCommons(query, {
-        limit: 8,
-        signal: request.signal,
-      });
-      if (request !== searchRequest || request.signal.aborted || !isActive())
-        return;
-      const container = by("resynthesis-commons-results");
-      container.replaceChildren();
-      for (const result of results) {
-        const card = document.createElement("article");
-        card.className = "resynthesis-commons-card";
-        const image = new Image();
-        image.crossOrigin = "anonymous";
-        image.referrerPolicy = "no-referrer";
-        image.src = result.thumbnailUrl;
-        image.alt = result.title;
-        image.loading = "lazy";
-        const description = document.createElement("p");
-        description.textContent = `${result.title} · ${result.license}`;
-        const use = document.createElement("button");
-        use.type = "button";
-        use.className = "mini-button";
-        use.textContent = "Use image";
-        use.disabled = mutatingWeights;
-        use.addEventListener("click", () => {
-          const source = document.createElement("a");
-          source.href = result.descriptionUrl;
-          source.target = "_blank";
-          source.rel = "noopener noreferrer";
-          source.textContent = `${result.title} · ${result.artist} · ${result.license} ↗`;
-          void loadSource(
-            async (signal) => {
-              let decoded;
-              try {
-                decoded = await loadCorsImage(
-                  await resolveFullResImageUrl(result, { signal }),
-                  signal,
-                );
-              } catch (error) {
-                if (signal.aborted) throw error;
-                decoded = await loadCorsImage(result.thumbnailUrl, signal);
-              }
-              return {
-                image: decoded,
-                close() {
-                  decoded.src = "";
-                },
-              };
-            },
-            result.title,
-            { attribution: source },
+  function useCommonsPhoto(result) {
+    if (!isActive() || mutatingWeights) return;
+    const source = document.createElement("a");
+    source.href = result.descriptionUrl;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    source.textContent = `${result.title} · ${result.artist} · ${result.license} ↗`;
+    return loadSource(
+      async (signal) => {
+        let decoded;
+        try {
+          decoded = await loadCorsImage(
+            await resolveFullResImageUrl(result, { signal }),
+            signal,
           );
-        });
-        const source = document.createElement("a");
-        source.href = result.descriptionUrl;
-        source.target = "_blank";
-        source.rel = "noopener noreferrer";
-        source.textContent = "Source / license ↗";
-        card.append(
-          image,
-          description,
-          use,
-          document.createTextNode(" "),
-          source,
-        );
-        container.append(card);
-      }
-      by("resynthesis-commons-status").textContent = results.length
-        ? `${results.length} results. Review each source and license before use.`
-        : "No results. Try another preset.";
-    } catch (error) {
-      if (!request.signal.aborted && isActive())
-        by("resynthesis-commons-status").textContent =
-          `Search failed: ${error.message}`;
-    }
+        } catch (error) {
+          if (signal.aborted) throw error;
+          decoded = await loadCorsImage(result.thumbnailUrl, signal);
+        }
+        return {
+          image: decoded,
+          close() {
+            decoded.src = "";
+          },
+        };
+      },
+      result.title,
+      { attribution: source },
+    );
   }
+  const commonsBrowser = createCommonsBrowser({
+    form: by("resynthesis-commons-form"),
+    input: by("resynthesis-commons-input"),
+    license: by("resynthesis-commons-license"),
+    queries: by("resynthesis-commons-queries"),
+    status: by("resynthesis-commons-status"),
+    results: by("resynthesis-commons-results"),
+    queryAttribute: "data-resynthesis-query",
+    cardClass: "resynthesis-commons-card",
+    isActive,
+    isLocked: () => mutatingWeights,
+    onUse: useCommonsPhoto,
+  });
+
   function showProvenance(manifest) {
     const detail = by("resynthesis-weight-provenance");
     detail.replaceChildren();
@@ -449,7 +410,7 @@ export function createResynthesisController({
     mutatingWeights = busy;
     if (busy) weightRevision++;
     for (const control of root.querySelectorAll(
-      "[data-resynthesis-study], #resynthesis-image, .resynthesis-commons-card button",
+      "[data-resynthesis-study], #resynthesis-image",
     ))
       control.disabled = busy;
     by("resynthesis-folder").disabled = busy;
@@ -613,10 +574,6 @@ export function createResynthesisController({
     listen(button, "click", () => {
       void loadStudy(button.dataset.resynthesisStudy);
     });
-  for (const button of root.querySelectorAll("[data-resynthesis-query]"))
-    listen(button, "click", () => {
-      void search(button.dataset.resynthesisQuery);
-    });
   listen(by("resynthesis-image"), "change", (event) => {
     const file = event.target.files?.[0];
     if (file)
@@ -664,7 +621,7 @@ export function createResynthesisController({
       revision++;
       events.abort();
       photoRequest?.abort();
-      searchRequest?.abort();
+      commonsBrowser.dispose();
       weightRequest?.abort();
       if (renderHandle !== null) cancelAnimationFrame(renderHandle);
     },

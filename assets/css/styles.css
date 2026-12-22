@@ -3532,7 +3532,8 @@ input[type="range"]::-moz-range-progress {
   color: var(--text-secondary);
   font-size: 11px;
 }
-.photo-guide-commons-form {
+.photo-guide-commons-form,
+.resynthesis-commons-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
@@ -3540,69 +3541,84 @@ input[type="range"]::-moz-range-progress {
   margin-top: 10px;
 }
 .photo-guide-commons-query,
-.photo-guide-commons-license {
+.resynthesis-commons-query,
+.photo-guide-commons-license,
+.resynthesis-commons-license {
   min-width: 0;
 }
-.photo-guide-commons-license {
+.photo-guide-commons-license,
+.resynthesis-commons-license {
   grid-column: 1 / -1;
 }
 .photo-guide-commons-form input,
-.photo-guide-commons-form select {
+.resynthesis-commons-form input,
+.photo-guide-commons-form select,
+.resynthesis-commons-form select {
   width: 100%;
   min-width: 0;
 }
-.photo-guide-commons-queries {
+.photo-guide-commons-queries,
+.resynthesis-commons-queries {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   margin: 8px 0;
 }
-.photo-guide-commons-queries > button {
+.photo-guide-commons-queries > button,
+.resynthesis-commons-queries > button {
   padding: 4px 6px;
   font-size: 10px;
 }
-.photo-guide-commons-results {
+.photo-guide-commons-results,
+.resynthesis-commons-results {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   max-height: 380px;
   overflow: auto;
 }
-.photo-guide-commons-card {
+.photo-guide-commons-card,
+.resynthesis-commons-card {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
   background: var(--bg-card-nested);
 }
-.photo-guide-commons-card > img {
+.photo-guide-commons-card > img,
+.resynthesis-commons-card > img {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
   object-fit: cover;
 }
-.photo-guide-commons-card__body {
+.photo-guide-commons-card__body,
+.resynthesis-commons-card__body {
   display: grid;
   gap: 5px;
   padding: 6px;
   font-size: 10px;
 }
-.photo-guide-commons-card__title {
+.photo-guide-commons-card__title,
+.resynthesis-commons-card__title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.photo-guide-commons-card__license {
+.photo-guide-commons-card__license,
+.resynthesis-commons-card__license {
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
-.photo-guide-commons-card__actions {
+.photo-guide-commons-card__actions,
+.resynthesis-commons-card__actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
 }
-.photo-guide-commons-card__actions > button {
+.photo-guide-commons-card__actions > button,
+.resynthesis-commons-card__actions > button {
   padding: 4px 6px;
   font-size: 10px;
 }
@@ -3924,27 +3940,6 @@ input[type="range"]::-moz-range-progress {
 .resynthesis-weights summary {
   cursor: pointer;
   padding-block: 4px;
-}
-.resynthesis-commons-results {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.resynthesis-commons-card {
-  min-width: 0;
-  padding: 6px;
-  border: 1px solid var(--border-dim);
-  border-radius: 4px;
-  overflow-wrap: anywhere;
-}
-.resynthesis-commons-card img {
-  width: 100%;
-  height: 76px;
-  object-fit: cover;
-}
-.resynthesis-commons-card p {
-  font-size: 10px;
-  line-height: 1.5;
 }
 .resynthesis-commons-card a,
 #resynthesis-attribution a {

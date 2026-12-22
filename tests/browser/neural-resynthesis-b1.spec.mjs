@@ -594,6 +594,81 @@ test("download cancellation blocks processing, preserves no partial pack, and ac
   );
   try {
     await openLab(page);
+    const commonsQueries = [];
+    await page.route("https://commons.wikimedia.org/w/api.php?*", (route) => {
+      commonsQueries.push(
+        new URL(route.request().url()).searchParams.get("gsrsearch"),
+      );
+      return route.fulfill({
+        json: {
+          query: {
+            pages: [
+              {
+                title: "File:Locked-study.png",
+                imageinfo: [
+                  {
+                    url: "http://127.0.0.1:8080/assets/studies/neural-resynthesis/geometry.svg",
+                    thumburl:
+                      "http://127.0.0.1:8080/assets/studies/neural-resynthesis/geometry.svg",
+                    descriptionurl:
+                      "https://commons.wikimedia.org/wiki/File:Locked-study.png",
+                    width: 512,
+                    height: 384,
+                    size: 1000,
+                    mime: "image/png",
+                    extmetadata: { LicenseShortName: { value: "CC0" } },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+    });
+    await page.locator(".resynthesis-commons summary").click();
+    await page
+      .locator("#resynthesis-commons-input")
+      .fill("weight-lock fixture");
+    await page.locator("#resynthesis-commons-search").click();
+    await expect(page.locator(".resynthesis-commons-card")).toHaveCount(1);
+    // Deliver a reply after locking even though its AbortSignal was cancelled.
+    await page.evaluate(() => {
+      const nativeFetch = window.fetch;
+      window.__lockedCommonsRequests = 0;
+      window.fetch = (url, options) => {
+        if (!String(url).startsWith("https://commons.wikimedia.org/w/api.php?"))
+          return nativeFetch(url, options);
+        window.__lockedCommonsRequests++;
+        return new Promise((resolve) => {
+          window.__lateLockedCommons = () =>
+            resolve(
+              new Response(
+                JSON.stringify({
+                  query: {
+                    pages: [
+                      {
+                        title: "File:Late-locked.png",
+                        imageinfo: [
+                          {
+                            mime: "image/png",
+                            url: "/late.png",
+                            extmetadata: { LicenseShortName: { value: "CC0" } },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                }),
+              ),
+            );
+        });
+      };
+    });
+    await page.locator("#resynthesis-commons-search").click();
+    await expect(page.locator("#resynthesis-commons-form")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
     await page.locator("#resynthesis-weights summary").click();
     const before = await page
       .locator("#output-canvas")
@@ -607,6 +682,40 @@ test("download cancellation blocks processing, preserves no partial pack, and ac
     await expect(page.locator("#resynthesis-pack-select")).toBeDisabled();
     await expect(page.locator("#resynthesis-weight-clear")).toBeDisabled();
     await expect(page.locator("#resynthesis-weight-cancel")).toBeEnabled();
+    const commonsControls = page.locator(
+      "#resynthesis-commons-form input, #resynthesis-commons-form button, #resynthesis-commons-form select, [data-resynthesis-query], .resynthesis-commons-card button",
+    );
+    await expect(commonsControls).toHaveCount(8);
+    for (const control of await commonsControls.all())
+      await expect(control).toBeDisabled();
+    await page.evaluate(() => {
+      document
+        .querySelector("#resynthesis-commons-form")
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+      document
+        .querySelector("#resynthesis-commons-license")
+        .dispatchEvent(new Event("change", { bubbles: true }));
+      for (const button of document.querySelectorAll(
+        "[data-resynthesis-query], .resynthesis-commons-card button",
+      ))
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      window.__lateLockedCommons();
+    });
+    await expect(page.locator(".resynthesis-commons-card")).toHaveCount(1);
+    await expect(page.locator(".resynthesis-commons-card")).toContainText(
+      "Locked-study.png",
+    );
+    await expect(page.locator("#resynthesis-commons-form")).not.toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    await expect(page.locator("#resynthesis-commons-status")).toHaveText(
+      "Search cancelled.",
+    );
+    expect(commonsQueries).toEqual(["weight-lock fixture"]);
+    expect(await page.evaluate(() => window.__lockedCommonsRequests)).toBe(1);
     const study = page.locator('[data-resynthesis-study="still-life"]');
     await expect(study).toBeDisabled();
     await study.evaluate((button) =>
@@ -631,6 +740,8 @@ test("download cancellation blocks processing, preserves no partial pack, and ac
       "cancelled",
     );
     await expect(page.locator("#resynthesis-run")).toBeEnabled();
+    for (const control of await commonsControls.all())
+      await expect(control).toBeEnabled();
     releaseHeld();
     expect(
       await page.evaluate(async () => {

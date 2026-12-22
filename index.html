@@ -730,11 +730,46 @@
                     hidden
                   ></p>
                   <details class="resynthesis-commons">
-                    <summary>Wikimedia Commons studies</summary>
+                    <summary>Browse Wikimedia Commons</summary>
+                    <form
+                      id="resynthesis-commons-form"
+                      class="resynthesis-commons-form"
+                    >
+                      <label class="field resynthesis-commons-query">
+                        <span>Search terms</span>
+                        <input
+                          id="resynthesis-commons-input"
+                          type="search"
+                          value="still life public domain"
+                          placeholder="Search Wikimedia Commons"
+                          autocomplete="off"
+                        />
+                      </label>
+                      <button
+                        id="resynthesis-commons-search"
+                        class="mini-button"
+                        type="submit"
+                      >
+                        Search
+                      </button>
+                      <label class="field resynthesis-commons-license">
+                        <span>License filter</span>
+                        <select id="resynthesis-commons-license">
+                          <option value="reusable">Reusable results</option>
+                          <option value="public-domain">
+                            Public domain / CC0
+                          </option>
+                          <option value="cc-by">CC BY</option>
+                          <option value="cc-by-sa">CC BY-SA</option>
+                          <option value="all">Show all metadata</option>
+                        </select>
+                      </label>
+                    </form>
                     <div
-                      class="resynthesis-actions"
+                      id="resynthesis-commons-queries"
+                      class="resynthesis-commons-queries"
                       role="group"
-                      aria-label="Commons preset queries"
+                      aria-label="Quick Commons searches"
                     >
                       <button
                         type="button"
@@ -757,18 +792,26 @@
                       >
                         Landscape
                       </button>
+                      <button
+                        type="button"
+                        class="mini-button"
+                        data-resynthesis-query="portrait"
+                      >
+                        Portrait
+                      </button>
                     </div>
                     <p
                       id="resynthesis-commons-status"
                       class="field__help"
                       role="status"
                     >
-                      Choose a preset to search Commons. Review each image’s
-                      source and license.
+                      Search online, then review each image’s source and
+                      license.
                     </p>
                     <div
                       id="resynthesis-commons-results"
                       class="resynthesis-commons-results"
+                      aria-label="Neural Re-Synthesis Commons results"
                     ></div>
                     <p id="resynthesis-attribution" class="field__help"></p>
                   </details>

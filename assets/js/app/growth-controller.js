@@ -11,11 +11,8 @@ import { createAudioDebugPanel } from "../ui/audio-debug-panel.js";
 import { rhythmController } from "../core/rhythm-controller.js";
 import { drawPhotoCover } from "../models/neural-growth/photo-guide.js";
 import { BRUSH_PATTERNS, hasPatternScale, shouldSeedDormantBrush } from "../models/neural-growth/brush-patterns.js";
-import {
-  licenseGroup,
-  resolveFullResImageUrl,
-  searchCommons,
-} from "../core/commons-search.js";
+import { resolveFullResImageUrl } from "../core/commons-search.js";
+import { createCommonsBrowser } from "./commons-browser.js";
 
 const FAVORITES_KEY = "latent-field:growth-favorites";
 const RECENTS_KEY = "latent-field:growth-recents";
@@ -98,8 +95,6 @@ export function createGrowthController({
   let photoRevision = 0;
   let lastPhoto = null;
   let photoRequest = null;
-  let commonsSearchRequest = null;
-  let commonsResults = [];
   let disposed = false;
   const listeners = [];
   const activeModel = () =>
@@ -476,9 +471,7 @@ export function createGrowthController({
     if (elements.growthPhotoLoaded) elements.growthPhotoLoaded.hidden = !photo;
     if (elements.growthPhotoReseed) elements.growthPhotoReseed.disabled = busy || photoLoading || !photo || !model?.ready;
     if (elements.growthPhotoClear) elements.growthPhotoClear.disabled = busy || !photo;
-    for (const button of elements.photoGuideCommonsResults?.querySelectorAll("button") || []) {
-      button.disabled = busy || !model?.ready;
-    }
+    commonsBrowser.update();
     if (photo !== lastPhoto) {
       lastPhoto = photo;
       if (photo && elements.growthPhotoThumbnail) drawPhotoCover(elements.growthPhotoThumbnail, photo);
@@ -893,100 +886,18 @@ export function createGrowthController({
     }
   }
 
-  function commonsStatus(message) {
-    if (elements.photoGuideCommonsStatus) elements.photoGuideCommonsStatus.textContent = message;
-  }
-
-  function renderCommonsResults() {
-    const container = elements.photoGuideCommonsResults;
-    if (!container) return;
-    container.replaceChildren();
-    const filter = elements.photoGuideCommonsLicense?.value || "reusable";
-    const results = commonsResults.filter((result) => {
-      const group = licenseGroup(result.license);
-      return filter === "all" || (filter === "reusable" ? group !== "other" : group === filter);
-    });
-    for (const result of results) {
-      const card = document.createElement("article");
-      card.className = "photo-guide-commons-card";
-      const thumbnail = new Image();
-      thumbnail.crossOrigin = "anonymous";
-      thumbnail.referrerPolicy = "no-referrer";
-      thumbnail.alt = result.title;
-      thumbnail.loading = "lazy";
-      thumbnail.src = result.thumbnailUrl;
-      const body = document.createElement("div");
-      body.className = "photo-guide-commons-card__body";
-      const title = document.createElement("span");
-      title.className = "photo-guide-commons-card__title";
-      title.textContent = title.title = result.title;
-      const license = document.createElement("span");
-      license.className = "photo-guide-commons-card__license";
-      license.textContent = result.license;
-      const actions = document.createElement("div");
-      actions.className = "photo-guide-commons-card__actions";
-      const use = document.createElement("button");
-      use.type = "button";
-      use.className = "mini-button";
-      use.textContent = "Use";
-      use.addEventListener("click", () => void useCommonsPhoto(result));
-      const source = document.createElement("a");
-      source.textContent = "Source";
-      source.href = result.descriptionUrl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(result.pageTitle)}`;
-      source.target = "_blank";
-      source.rel = "noopener noreferrer";
-      actions.append(use, source);
-      body.append(title, license, actions);
-      card.append(thumbnail, body);
-      container.append(card);
-    }
-    commonsStatus(results.length ? `${results.length} results · check each source and license.` : "No matching results. Try another query or license filter.");
-    update();
-  }
-
-  async function searchGuideCommons() {
-    commonsSearchRequest?.abort();
-    commonsSearchRequest = null;
-    const query = elements.photoGuideCommonsInput?.value.trim();
-    if (!query || disposed) {
-      commonsStatus("Enter search terms.");
-      elements.photoGuideCommonsForm?.removeAttribute("aria-busy");
-      return;
-    }
-    const request = new AbortController();
-    commonsSearchRequest = request;
-    elements.photoGuideCommonsForm?.setAttribute("aria-busy", "true");
-    commonsStatus("Searching Wikimedia Commons…");
-    try {
-      const results = await searchCommons(query, { limit: 12, signal: request.signal });
-      if (request !== commonsSearchRequest || disposed) return;
-      commonsResults = results;
-      renderCommonsResults();
-    } catch (error) {
-      if (request !== commonsSearchRequest || disposed || request.signal.aborted) return;
-      commonsResults = [];
-      elements.photoGuideCommonsResults?.replaceChildren();
-      commonsStatus(`Search failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      if (request === commonsSearchRequest && !disposed) {
-        commonsSearchRequest = null;
-        elements.photoGuideCommonsForm?.removeAttribute("aria-busy");
-      }
-    }
-  }
-
-  listen(elements.photoGuideCommonsForm, "submit", (event) => {
-    event.preventDefault();
-    void searchGuideCommons();
-  });
-  listen(elements.photoGuideCommonsQueries, "click", (event) => {
-    const query = event.target.closest("button[data-photo-guide-query]")?.dataset.photoGuideQuery;
-    if (!query) return;
-    elements.photoGuideCommonsInput.value = query;
-    void searchGuideCommons();
-  });
-  listen(elements.photoGuideCommonsLicense, "change", () => {
-    if (!commonsSearchRequest) renderCommonsResults();
+  const commonsBrowser = createCommonsBrowser({
+    form: elements.photoGuideCommonsForm,
+    input: elements.photoGuideCommonsInput,
+    license: elements.photoGuideCommonsLicense,
+    queries: elements.photoGuideCommonsQueries,
+    status: elements.photoGuideCommonsStatus,
+    results: elements.photoGuideCommonsResults,
+    queryAttribute: "data-photo-guide-query",
+    cardClass: "photo-guide-commons-card",
+    isUseDisabled: () => busy || !activeModel()?.ready,
+    onUse: useCommonsPhoto,
+    onUpdate: update,
   });
 
   listen(elements.growthPhotoUpload, "change", () => loadGuidePhoto(elements.growthPhotoUpload.files?.[0]));
@@ -1314,7 +1225,7 @@ export function createGrowthController({
       disposed = true;
       photoRevision++;
       photoRequest?.abort();
-      commonsSearchRequest?.abort();
+      commonsBrowser.dispose();
       vitalityHud.dispose();
       audioDebug.dispose();
       listeners.forEach((remove) => remove());

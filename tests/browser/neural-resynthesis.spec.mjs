@@ -30,6 +30,218 @@ test.beforeEach(async ({ page }) => {
   await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
 });
 
+function commonsResponse(
+  title = "Study",
+  originalUrl = "/assets/studies/neural-resynthesis/geometry.svg",
+) {
+  return {
+    query: {
+      pages: ["CC0", "CC BY 4.0", "CC BY-SA 4.0", "UNKNOWN"].map(
+        (license, i) => ({
+          title: `File:${title}-${i}.png`,
+          imageinfo: [
+            {
+              url: new URL(originalUrl, "http://127.0.0.1:8080").href,
+              thumburl:
+                "http://127.0.0.1:8080/assets/studies/neural-resynthesis/geometry.svg",
+              descriptionurl: `https://commons.wikimedia.org/wiki/File:${title}-${i}.png`,
+              width: 512,
+              height: 384,
+              size: 1000,
+              mime: "image/png",
+              extmetadata: {
+                LicenseShortName: { value: license },
+                Artist: { value: "<a>Fixture creator</a>" },
+              },
+            },
+          ],
+        }),
+      ),
+    },
+  };
+}
+
+test("Commons browser shares free-text, Enter, license filters, quick searches and source attribution", async ({
+  page,
+}) => {
+  const queries = [];
+  await page.route("https://commons.wikimedia.org/w/api.php?*", (route) => {
+    const query = new URL(route.request().url()).searchParams.get("gsrsearch");
+    queries.push(query);
+    if (query === "failure") return route.fulfill({ status: 503 });
+    return route.fulfill({
+      json: query === "empty" ? { query: { pages: [] } } : commonsResponse(),
+    });
+  });
+  await openLab(page);
+  const browser = page.locator(".resynthesis-commons");
+  await browser.locator("summary").click();
+  const input = browser.getByLabel("Search terms", { exact: true });
+  const license = browser.getByRole("combobox", {
+    name: "License filter",
+    exact: true,
+  });
+  const cards = browser.locator(".resynthesis-commons-card");
+  await expect(license).toHaveValue("reusable");
+  await expect(license.locator("option")).toHaveText([
+    "Reusable results",
+    "Public domain / CC0",
+    "CC BY",
+    "CC BY-SA",
+    "Show all metadata",
+  ]);
+  await input.fill("  small face portrait  ");
+  await input.press("Enter");
+  await expect(cards).toHaveCount(3);
+  expect(queries).toEqual(["small face portrait"]);
+  for (const [filter, label] of [
+    ["public-domain", "CC0"],
+    ["cc-by", "CC BY 4.0"],
+    ["cc-by-sa", "CC BY-SA 4.0"],
+  ]) {
+    await license.selectOption(filter);
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText(label);
+  }
+  await license.selectOption("all");
+  await expect(cards).toHaveCount(4);
+  await license.selectOption("reusable");
+  await expect(cards).toHaveCount(3);
+  expect(queries).toHaveLength(1); // Filtering uses the cached response.
+  for (const [label, query] of [
+    ["Still Life", "still life public domain"],
+    ["Architecture", "architecture public domain"],
+    ["Landscape", "landscape public domain"],
+    ["Portrait", "portrait"],
+  ]) {
+    await browser.getByRole("button", { name: label, exact: true }).click();
+    await expect(input).toHaveValue(query);
+    await expect(page.locator("#resynthesis-commons-form")).not.toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(queries.at(-1)).toBe(query);
+  }
+  await expect(
+    cards.first().getByRole("link", { name: "Source", exact: true }),
+  ).toHaveAttribute("rel", "noopener noreferrer");
+  await cards.first().getByRole("button", { name: "Use", exact: true }).click();
+  await expect(page.locator("#resynthesis-status")).toContainText(
+    "Study-0.png · 4/4 passes",
+  );
+  await expect(page.locator("#resynthesis-attribution")).toContainText(
+    "Fixture creator · CC0",
+  );
+  await expect(page.locator("#resynthesis-attribution a")).toHaveAttribute(
+    "target",
+    "_blank",
+  );
+  await input.fill("");
+  await input.press("Enter");
+  await expect(page.locator("#resynthesis-commons-status")).toHaveText(
+    "Enter search terms.",
+  );
+  expect(queries).toHaveLength(5);
+  for (const [query, message] of [
+    ["empty", "No matching results. Try another query or license filter."],
+    ["failure", "Search failed: Wikimedia Commons returned 503."],
+  ]) {
+    await input.fill(query);
+    await browser.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.locator("#resynthesis-commons-status")).toHaveText(
+      message,
+    );
+    await expect(cards).toHaveCount(0);
+  }
+});
+
+test("Commons ignores out-of-order replies and late search/photo completions after switching modes", async ({
+  page,
+}) => {
+  await openLab(page);
+  // Ignore AbortSignal deliberately: sequence guards must also fence replies
+  // already queued by an upstream source when a request is cancelled.
+  await page.evaluate(() => {
+    const nativeFetch = window.fetch;
+    window.__heldCommons = [];
+    window.fetch = (url, options) => {
+      if (!String(url).startsWith("https://commons.wikimedia.org/w/api.php?"))
+        return nativeFetch(url, options);
+      return new Promise((resolve, reject) =>
+        window.__heldCommons.push({
+          resolve: (payload) => resolve(new Response(JSON.stringify(payload))),
+          reject,
+        }),
+      );
+    };
+  });
+  const browser = page.locator(".resynthesis-commons");
+  await browser.locator("summary").click();
+  const input = browser.getByLabel("Search terms", { exact: true });
+  const cards = browser.locator(".resynthesis-commons-card");
+  for (const query of ["older", "newer"]) {
+    await input.fill(query);
+    await input.press("Enter");
+  }
+  await expect
+    .poll(() => page.evaluate(() => window.__heldCommons.length))
+    .toBe(2);
+  await page.evaluate(
+    (response) => window.__heldCommons[1].resolve(response),
+    commonsResponse("Current", "https://example.test/late-commons.svg"),
+  );
+  await expect(cards.first()).toContainText("Current-0.png");
+  await page.evaluate(
+    (response) => window.__heldCommons[0].resolve(response),
+    commonsResponse("Obsolete"),
+  );
+  await expect(cards.first()).toContainText("Current-0.png");
+  await input.fill("leaving mode");
+  await input.press("Enter");
+  await expect
+    .poll(() => page.evaluate(() => window.__heldCommons.length))
+    .toBe(3);
+  await page.locator("#model-select").selectOption("folded-fractal");
+  await page.locator("#model-select").selectOption("neural-resynthesis");
+  await expect(page.locator("#resynthesis-status")).toContainText(
+    "Geometry study · 4/4 passes",
+  );
+  await page.evaluate(
+    (response) => window.__heldCommons[2].resolve(response),
+    commonsResponse("After-switch"),
+  );
+  await expect(cards.first()).toContainText("Current-0.png");
+  await expect(page.locator("#resynthesis-commons-form")).not.toHaveAttribute(
+    "aria-busy",
+    "true",
+  );
+
+  let heldPhoto;
+  await page.route("https://example.test/late-commons.svg", (route) => {
+    heldPhoto = route;
+  });
+  await cards.first().getByRole("button", { name: "Use", exact: true }).click();
+  await expect.poll(() => Boolean(heldPhoto)).toBe(true);
+  await expect(page.locator("#resynthesis-status")).toHaveText(
+    "Loading image…",
+  );
+  await page.locator("#model-select").selectOption("folded-fractal");
+  await heldPhoto
+    .fulfill({
+      contentType: "image/svg+xml",
+      headers: { "access-control-allow-origin": "*" },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>',
+    })
+    .catch(() => {});
+  await page.locator("#model-select").selectOption("neural-resynthesis");
+  await expect(page.locator("#resynthesis-status")).toContainText(
+    "Geometry study · 4/4 passes",
+  );
+  await expect(page.locator("#resynthesis-attribution")).not.toContainText(
+    "Current",
+  );
+});
+
 test("Shader Baseline runs progressively without loading an ML runtime and exposes all inspection views", async ({
   page,
 }, testInfo) => {
@@ -51,7 +263,7 @@ test("Shader Baseline runs progressively without loading an ML runtime and expos
     page.locator(
       '#resynthesis-tools input[type="text"], #resynthesis-tools input[type="search"], #resynthesis-tools textarea',
     ),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
   await expect(page.locator("#resynthesis-filmstrip button")).toHaveCount(4);
   await expect(page.locator("#run-experiment")).toBeDisabled();
   await expect(page.locator("#save-gif")).toBeDisabled();
@@ -352,7 +564,7 @@ test("study and image uploads fit mobile layouts, and Commons uses preset querie
   await expect(page.locator(".resynthesis-commons-card")).toHaveCount(1);
   await page
     .locator(".resynthesis-commons-card")
-    .getByRole("button", { name: "Use image" })
+    .getByRole("button", { name: "Use", exact: true })
     .click();
   await expect(page.locator("#resynthesis-attribution")).toContainText(
     "Fixture artist · CC0",
