@@ -1,5 +1,14 @@
 import { strictWebGpuSessionOptions } from "./session-pipeline.js";
 import {
+  addNoise,
+  buildAlphasCumprod,
+  createSeededRng,
+  lcmStep,
+  resolvePassSeed,
+  sampleGaussian,
+  setLcmTimesteps,
+} from "./lcm-scheduler.js";
+import {
   mapLatentScaling,
   posteriorMean,
   toFloat32,
@@ -19,18 +28,29 @@ function tensorSpec(entry, dims) {
   );
 }
 export function validateVaeArtifacts(manifest, profile = "vae_roundtrip") {
-  if (profile !== "vae_roundtrip") {
-    const error = new Error("Full Denoise is pending Milestone B2.");
-    error.code = "FULL_DENOISE_PENDING";
+  if (!["vae_roundtrip", "full_denoise"].includes(profile)) {
+    const error = new Error(`Unsupported neural profile: ${profile}.`);
+    error.code = "UNSUPPORTED_PROFILE";
     throw error;
   }
   if (manifest?.version !== 2)
     throw new Error(
       "Revalidate this legacy pack as version 2 before neural execution.",
     );
-  const references = manifest.profiles?.[profile]?.artifacts;
-  if (!references)
-    throw new Error("The pack does not provide the VAE Round-Trip profile.");
+  const profileSpec = manifest.profiles?.[profile];
+  const references = profileSpec?.artifacts;
+  if (!references) {
+    const error = new Error(
+      profile === "full_denoise"
+        ? "The selected pack does not provide the Full Denoise profile."
+        : "The pack does not provide the VAE Round-Trip profile.",
+    );
+    error.code =
+      profile === "full_denoise"
+        ? "FULL_DENOISE_PACK_REQUIRED"
+        : "MISSING_PROFILE";
+    throw error;
+  }
   const get = (role) =>
     manifest.artifacts.find(
       (a) => a.id === references[role] && a.kind === "graph",
@@ -82,14 +102,60 @@ export function validateVaeArtifacts(manifest, profile = "vae_roundtrip") {
     shape(eo),
     encoder.scaling.representation,
   );
+  let unet = null;
+  if (profile === "full_denoise") {
+    const rawUnet = get("unet");
+    if (!rawUnet)
+      throw new Error("The Full Denoise profile requires a UNet graph.");
+    if (
+      !Array.isArray(rawUnet.contract?.inputs) ||
+      rawUnet.contract.inputs.length !== 3 ||
+      !Array.isArray(rawUnet.contract?.outputs) ||
+      rawUnet.contract.outputs.length !== 1
+    )
+      throw new Error(
+        "A verified 3-input/1-output UNet tensor contract is required.",
+      );
+    const byName = (name) =>
+      rawUnet.contract.inputs.find((entry) => entry.name === name);
+    const sample = byName("sample"),
+      timestep = byName("timestep"),
+      hidden = byName("encoder_hidden_states"),
+      out = rawUnet.contract.outputs[0];
+    if (
+      !tensorSpec(sample, "1,4,64,64") ||
+      !tensorSpec(timestep, "1") ||
+      !tensorSpec(hidden, "1,77,768") ||
+      !tensorSpec(out, "1,4,64,64")
+    )
+      throw new Error(
+        "The UNet graph contract must accept sample [1,4,64,64], timestep [1], and encoder_hidden_states [1,77,768].",
+      );
+    mapLatentScaling(
+      new Float32Array([0]),
+      encoder.scaling ?? {},
+      rawUnet.scaling ?? {},
+    );
+    mapLatentScaling(
+      new Float32Array([0]),
+      rawUnet.scaling ?? {},
+      decoder.scaling ?? {},
+    );
+    unet = { ...rawUnet, role: "unet" };
+  }
   // Profile references establish logical roles even in local manifests that
   // omit the optional artifact.role field. Keep cached manifest objects intact.
   return {
     encoder: { ...encoder, role: "vae_encoder" },
     decoder: { ...decoder, role: "vae_decoder" },
+    ...(unet ? { unet } : {}),
+    requiresShaderF16: profileSpec.requiresShaderF16 === true,
+    minBufferBytes: Number.isFinite(Number(profileSpec.minBufferBytes))
+      ? Number(profileSpec.minBufferBytes)
+      : 128 * 1024 * 1024,
   };
 }
-export function validateSessionContract(session, contract) {
+export function validateSessionContract(session, contract, roleLabel = "VAE") {
   for (const [kind, expected] of [
     ["input", contract.inputs],
     ["output", contract.outputs],
@@ -101,7 +167,7 @@ export function validateSessionContract(session, contract) {
       names.length !== expected.length ||
       expected.some((e, i) => names[i] !== e.name)
     )
-      throw new Error(`Unexpected VAE ${kind} tensor names.`);
+      throw new Error(`Unexpected ${roleLabel} ${kind} tensor names.`);
     for (const spec of expected) {
       const actual = Array.isArray(metadata)
         ? metadata.find((m) => m.name === spec.name)
@@ -117,15 +183,17 @@ export function validateSessionContract(session, contract) {
         )
       )
         throw new Error(
-          `Unexpected VAE ${kind} tensor metadata: ${spec.name}.`,
+          `Unexpected ${roleLabel} ${kind} tensor metadata: ${spec.name}.`,
         );
     }
   }
 }
-// Sequential sessions deliberately have zero encoder/decoder residency overlap.
-// All inputs/outputs and session releases are owned here; source file buffers
-// are never posted to the UI thread.
+// Sequential sessions deliberately have zero encoder/UNet/decoder residency
+// overlap. All inputs/outputs and session releases are owned here; source file
+// buffers are never posted to the UI thread. Only vae_encoder bytes are cached
+// in worker memory for multi-pass runs and cleared unconditionally in dispose().
 export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
+  const graphByteCache = new Map();
   let selection,
     environment,
     active,
@@ -147,18 +215,29 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
       if (active === task) active = null;
     }
   }
-  async function execute(graph, floatData, token, context) {
+  async function withSession(graph, token, context, runWithSession) {
     check(token);
     const { runtime, device } = environment;
-    let session, input, outputs;
+    const role = graph.role ?? graph.id;
+    const roleLabel = role === "unet" ? "UNet" : "VAE";
+    const cacheable = role === "vae_encoder";
+    const cacheKey = `${selection.id}:${graph.id}:${graph.source?.sha256 ?? ""}:${graph.contract?.transform?.kind ?? ""}`;
+    let session;
     try {
-      onProgress?.({ phase: "loading-session", role: graph.role ?? graph.id });
-      let model = new Uint8Array(
-        await (
-          await loader.readArtifact(selection.id, graph.path)
-        ).arrayBuffer(),
-      );
-      model = await prepareGraphBytes(model, graph);
+      const cached = cacheable && graphByteCache.has(cacheKey);
+      onProgress?.({ phase: "loading-session", role, cached });
+      let model;
+      if (cached) {
+        model = graphByteCache.get(cacheKey);
+      } else {
+        model = new Uint8Array(
+          await (
+            await loader.readArtifact(selection.id, graph.path)
+          ).arrayBuffer(),
+        );
+        model = await prepareGraphBytes(model, graph);
+        if (cacheable) graphByteCache.set(cacheKey, model);
+      }
       const externalData = [];
       for (const sidecar of graph.externalData ?? []) {
         check(token);
@@ -172,13 +251,12 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
         });
       }
       check(token);
-      const role = graph.role ?? graph.id,
-        sessionOptions = strictWebGpuSessionOptions(
-          externalData,
-          device,
-          graph,
-          { verboseLogging },
-        );
+      const sessionOptions = strictWebGpuSessionOptions(
+        externalData,
+        device,
+        graph,
+        { verboseLogging },
+      );
       if (verboseLogging)
         Object.assign(sessionOptions, {
           logSeverityLevel: 0,
@@ -239,64 +317,23 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
       }
       model = null;
       check(token);
-      validateSessionContract(session, graph.contract);
-      const inputSpec = graph.contract.inputs[0],
-        outputSpec = graph.contract.outputs[0];
-      input = new runtime.Tensor(
-        inputSpec.dtype,
-        toTensorData(floatData, inputSpec.dtype),
-        shape(inputSpec),
-      );
-      onProgress?.({
-        phase: "running",
-        role: graph.role ?? graph.id,
-        inputMetadata: session.inputMetadata,
-        outputMetadata: session.outputMetadata,
-      });
-      outputs = await session.run({ [inputSpec.name]: input });
-      check(token);
-      const tensor = outputs[outputSpec.name];
-      if (
-        !tensor ||
-        tensor.type !== outputSpec.dtype ||
-        tensor.dims?.join(",") !== shape(outputSpec).join(",")
-      )
-        throw new Error(`Unexpected VAE output tensor: ${outputSpec.name}.`);
-      const data =
-        typeof tensor.getData === "function"
-          ? await tensor.getData()
-          : tensor.data;
-      check(token);
-      // Copy out before releasing the session and tensor GPU backing.
-      return toFloat32(data, outputSpec.dtype).slice();
+      validateSessionContract(session, graph.contract, roleLabel);
+      return await runWithSession(session, runtime, role);
     } finally {
       const cleanupErrors = [];
-      try {
-        for (const tensor of new Set([
-          ...Object.values(outputs ?? {}),
-          input,
-        ])) {
-          try {
-            await tensor?.dispose?.();
-          } catch (error) {
-            cleanupErrors.push(error);
-          }
+      if (session) {
+        try {
+          onProgress?.({
+            phase: "releasing-session",
+            role,
+          });
+        } catch (error) {
+          cleanupErrors.push(error);
         }
-      } finally {
-        if (session) {
-          try {
-            onProgress?.({
-              phase: "releasing-session",
-              role: graph.role ?? graph.id,
-            });
-          } catch (error) {
-            cleanupErrors.push(error);
-          }
-          try {
-            await session.release();
-          } catch (error) {
-            cleanupErrors.push(error);
-          }
+        try {
+          await session.release();
+        } catch (error) {
+          cleanupErrors.push(error);
         }
       }
       if (cleanupErrors.length)
@@ -305,6 +342,164 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
           { code: "NEURAL_CLEANUP_FAILED" },
         );
     }
+  }
+  async function execute(graph, floatData, token, context) {
+    return withSession(graph, token, context, async (session, runtime, role) => {
+      const inputSpec = graph.contract.inputs[0],
+        outputSpec = graph.contract.outputs[0];
+      let input, outputs;
+      const cleanupErrors = [];
+      try {
+        input = new runtime.Tensor(
+          inputSpec.dtype,
+          toTensorData(floatData, inputSpec.dtype),
+          shape(inputSpec),
+        );
+        onProgress?.({
+          phase: "running",
+          role,
+          inputMetadata: session.inputMetadata,
+          outputMetadata: session.outputMetadata,
+        });
+        outputs = await session.run({ [inputSpec.name]: input });
+        check(token);
+        const tensor = outputs[outputSpec.name];
+        if (
+          !tensor ||
+          tensor.type !== outputSpec.dtype ||
+          tensor.dims?.join(",") !== shape(outputSpec).join(",")
+        )
+          throw new Error(`Unexpected VAE output tensor: ${outputSpec.name}.`);
+        const data =
+          typeof tensor.getData === "function"
+            ? await tensor.getData()
+            : tensor.data;
+        check(token);
+        // Copy out before releasing the session and tensor GPU backing.
+        return toFloat32(data, outputSpec.dtype).slice();
+      } finally {
+        for (const tensor of new Set([...Object.values(outputs ?? {}), input])) {
+          try {
+            await tensor?.dispose?.();
+          } catch (error) {
+            cleanupErrors.push(error);
+          }
+        }
+        if (cleanupErrors.length)
+          throw Object.assign(
+            new AggregateError(cleanupErrors, "VAE resource cleanup failed."),
+            { code: "NEURAL_CLEANUP_FAILED" },
+          );
+      }
+    });
+  }
+  async function executeUnetLoop(
+    graph,
+    initialSample,
+    conditioningData,
+    timesteps,
+    alphasCumprod,
+    rng,
+    token,
+    context,
+  ) {
+    return withSession(graph, token, context, async (session, runtime, role) => {
+      const byName = (name) =>
+        graph.contract.inputs.find((entry) => entry.name === name);
+      const sampleSpec = byName("sample"),
+        timestepSpec = byName("timestep"),
+        condSpec = byName("encoder_hidden_states"),
+        outputSpec = graph.contract.outputs[0];
+      let condTensor;
+      let sample = initialSample;
+      try {
+        condTensor = new runtime.Tensor(
+          condSpec.dtype,
+          toTensorData(conditioningData, condSpec.dtype),
+          shape(condSpec),
+        );
+        for (let stepIndex = 0; stepIndex < timesteps.length; stepIndex++) {
+          check(token);
+          const timestep = timesteps[stepIndex];
+          const isLast = stepIndex === timesteps.length - 1;
+          const nextTimestep = isLast ? null : timesteps[stepIndex + 1];
+          let sampleTensor, timestepTensor, outputs;
+          try {
+            sampleTensor = new runtime.Tensor(
+              sampleSpec.dtype,
+              toTensorData(sample, sampleSpec.dtype),
+              shape(sampleSpec),
+            );
+            timestepTensor = new runtime.Tensor(
+              timestepSpec.dtype,
+              toTensorData(new Float32Array([timestep]), timestepSpec.dtype),
+              shape(timestepSpec),
+            );
+            onProgress?.({
+              phase: "running",
+              role,
+              step: stepIndex + 1,
+              totalSteps: timesteps.length,
+              timestep,
+              inputMetadata: session.inputMetadata,
+              outputMetadata: session.outputMetadata,
+            });
+            outputs = await session.run({
+              [sampleSpec.name]: sampleTensor,
+              [timestepSpec.name]: timestepTensor,
+              [condSpec.name]: condTensor,
+            });
+            check(token);
+            const tensor = outputs[outputSpec.name];
+            if (
+              !tensor ||
+              tensor.type !== outputSpec.dtype ||
+              tensor.dims?.join(",") !== shape(outputSpec).join(",")
+            )
+              throw new Error(
+                `Unexpected UNet output tensor: ${outputSpec.name}.`,
+              );
+            const data =
+              typeof tensor.getData === "function"
+                ? await tensor.getData()
+                : tensor.data;
+            check(token);
+            const noisePred = toFloat32(data, outputSpec.dtype).slice();
+            const stepNoise = isLast
+              ? null
+              : sampleGaussian(sample.length, rng);
+            sample = lcmStep({
+              sample,
+              noisePred,
+              timestep,
+              nextTimestep,
+              noise: stepNoise,
+              isLast,
+              alphasCumprod,
+            });
+          } finally {
+            for (const tensor of new Set([
+              ...Object.values(outputs ?? {}),
+              sampleTensor,
+              timestepTensor,
+            ])) {
+              try {
+                await tensor?.dispose?.();
+              } catch {
+                /* Continue releasing remaining step tensors. */
+              }
+            }
+          }
+        }
+        return sample;
+      } finally {
+        try {
+          await condTensor?.dispose?.();
+        } catch {
+          /* Continue releasing session. */
+        }
+      }
+    });
   }
   return {
     initialize({
@@ -321,7 +516,11 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
           throw new Error("A verified, executable version 2 pack is required.");
         const graphs = validateVaeArtifacts(record.manifest, profile);
         verboseLogging = enableVerboseLogging === true;
-        environment = await getRuntime({ verboseLogging });
+        environment = await getRuntime({
+          verboseLogging,
+          requiresShaderF16: graphs.requiresShaderF16,
+          minBufferBytes: graphs.minBufferBytes,
+        });
         check(token);
         if (
           !environment.device &&
@@ -330,17 +529,19 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
           throw new Error(
             "An ORT-owned or validated WebGPU device environment is required.",
           );
-        selection = { id: record.id, ...graphs };
+        selection = { id: record.id, profile, ...graphs };
         return {
           profile,
           adapter: environment.adapterInfo,
           deviceOwner: environment.deviceOwner ?? null,
           contracts: {
             encoder: graphs.encoder.contract,
+            ...(graphs.unet ? { unet: graphs.unet.contract } : {}),
             decoder: graphs.decoder.contract,
           },
           scaling: {
             encoder: graphs.encoder.scaling,
+            ...(graphs.unet ? { unet: graphs.unet.scaling } : {}),
             decoder: graphs.decoder.scaling,
           },
         };
@@ -373,6 +574,104 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
         return result;
       });
     },
+    fullDenoise(
+      input,
+      {
+        conditioning,
+        strength = 0.55,
+        steps = 4,
+        seed = 42,
+        seedMode = "fixed",
+        pass = 1,
+        requestId = null,
+        passId = pass,
+      } = {},
+    ) {
+      return ownedOperation(async () => {
+        if (!selection || !selection.unet)
+          throw new Error("Full Denoise pipeline is not initialized.");
+        const token = epoch;
+        if (!(input instanceof Float32Array) || input.length !== 3 * 512 * 512)
+          throw new Error("Full Denoise input must be float32 [1,3,512,512].");
+        if (
+          !conditioning ||
+          !(conditioning.data instanceof Float32Array) ||
+          conditioning.data.length !== 77 * 768
+        )
+          throw new Error(
+            "Full Denoise requires float32 [1,77,768] conditioning.",
+          );
+        const schedule = setLcmTimesteps(steps, { strength });
+        const resolvedSeed = resolvePassSeed(seed, seedMode, pass);
+        const context = { requestId, passId };
+        const { encoder, unet, decoder } = selection;
+        const encoded = await execute(encoder, input, token, context);
+        check(token);
+        const latent = posteriorMean(
+          encoded,
+          shape(encoder.contract.outputs[0]),
+          encoder.scaling.representation,
+        );
+        let decoderInput;
+        if (schedule.bypass) {
+          onProgress?.({
+            phase: "unet-bypassed",
+            role: "unet",
+            reason: schedule.reason,
+          });
+          decoderInput = mapLatentScaling(
+            latent,
+            encoder.scaling,
+            decoder.scaling,
+          );
+        } else {
+          const alphasCumprod = buildAlphasCumprod();
+          const rng = createSeededRng(resolvedSeed);
+          const scaledLatent = mapLatentScaling(
+            latent,
+            encoder.scaling,
+            unet.scaling,
+          );
+          const initNoise = sampleGaussian(scaledLatent.length, rng);
+          const noisyLatent = addNoise(
+            scaledLatent,
+            initNoise,
+            alphasCumprod[schedule.timesteps[0]],
+          );
+          const denoised = await executeUnetLoop(
+            unet,
+            noisyLatent,
+            conditioning.data,
+            schedule.timesteps,
+            alphasCumprod,
+            rng,
+            token,
+            context,
+          );
+          check(token);
+          decoderInput = mapLatentScaling(
+            denoised,
+            unet.scaling,
+            decoder.scaling,
+          );
+        }
+        const image = await execute(decoder, decoderInput, token, context);
+        check(token);
+        return {
+          image,
+          lcm: {
+            strength: Number(strength),
+            steps: Number(steps),
+            seedMode,
+            seed: resolvedSeed,
+            timesteps: [...schedule.timesteps],
+            effectiveSteps: schedule.effectiveSteps,
+            bypass: schedule.bypass,
+            reason: schedule.reason,
+          },
+        };
+      });
+    },
     cancel() {
       epoch++;
     },
@@ -386,6 +685,7 @@ export function createVaePipeline({ loader, getRuntime, onProgress } = {}) {
         } catch {
           /* Await release after failure/cancellation. */
         }
+        graphByteCache.clear();
         if (
           environment?.device &&
           environment.deviceOwner !== "onnxruntime-web"

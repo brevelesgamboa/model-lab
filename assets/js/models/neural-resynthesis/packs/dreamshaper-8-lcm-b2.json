@@ -1,0 +1,174 @@
+{
+  "version": 2,
+  "engine": "sd15-lcm",
+  "id": "dreamshaper-8-lcm-int8-b2",
+  "label": "DreamShaper 8 LCM · Full Denoise (int8)",
+  "provenance": {
+    "converter": "DreamShaper 8 LCM int8 UNet by skillsafeai (opset 19 DequantizeLinear -> fp16) paired with SimianLuo/LCM_Dreamshaper_v7 VAE Option A",
+    "repositoryLicenseBadge": "creativeml-openrail-m",
+    "upstreamAncestry": [
+      "Lykon/dreamshaper-8-lcm",
+      "digiplay/DreamShaper_7",
+      "Stable Diffusion 1.5 / OpenAI CLIP ViT-L/14 ancestry"
+    ],
+    "restrictions": "CreativeML Open RAIL-M use restrictions apply to the model exports and their outputs (including no exploitation/harm of minors, non-consensual imagery of real people, defamation, harassment, or illegal use). Review every pinned model card and upstream license before use.",
+    "notices": [
+      {
+        "label": "Pinned DreamShaper 8 LCM ONNX card",
+        "url": "https://huggingface.co/skillsafeai/dreamshaper-8-lcm-onnx-webgpu/blob/a310400909a293a7a937a54854910ed06469192b/README.md"
+      },
+      {
+        "label": "Upstream DreamShaper 8 LCM card",
+        "url": "https://huggingface.co/Lykon/dreamshaper-8-lcm"
+      },
+      {
+        "label": "Pinned SimianLuo VAE card",
+        "url": "https://huggingface.co/SimianLuo/LCM_Dreamshaper_v7/blob/a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5/README.md"
+      },
+      {
+        "label": "CreativeML Open RAIL-M license",
+        "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/LICENSE"
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "id": "vae_encoder",
+      "kind": "graph",
+      "role": "vae_encoder",
+      "path": "vae_encoder/model.onnx",
+      "source": {
+        "repository": "SimianLuo/LCM_Dreamshaper_v7",
+        "commitSHA": "a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5",
+        "repoPath": "vae_encoder/model.onnx",
+        "bytes": 136775724,
+        "sha256": "f90150f8c77f4d7087939b1cbb74cc0fbcc2997b02559e750776cec0e210be52"
+      },
+      "contract": {
+        "inputs": [
+          {
+            "name": "sample",
+            "dtype": "float32",
+            "dims": [1, 3, 512, 512]
+          }
+        ],
+        "outputs": [
+          {
+            "name": "latent_sample",
+            "dtype": "float32",
+            "dims": [1, 4, 64, 64]
+          }
+        ],
+        "imageRange": "minus-one-to-one",
+        "transform": {
+          "kind": "simian-posterior-mean-v1",
+          "sourceSHA256": "f90150f8c77f4d7087939b1cbb74cc0fbcc2997b02559e750776cec0e210be52",
+          "derivedSHA256": "7e2952f35e5f6a74d8e210f08c5c9e6e1951cd5780a62ec5ccbc941ecb7ff611",
+          "sourceBytes": 136775724,
+          "derivedBytes": 136775707
+        }
+      },
+      "scaling": {
+        "factor": 0.18215,
+        "output": "raw",
+        "representation": "posterior-mean"
+      }
+    },
+    {
+      "id": "unet",
+      "kind": "graph",
+      "role": "unet",
+      "path": "unet/unet_int8.onnx",
+      "source": {
+        "repository": "skillsafeai/dreamshaper-8-lcm-onnx-webgpu",
+        "commitSHA": "a310400909a293a7a937a54854910ed06469192b",
+        "repoPath": "int8/unet_int8.onnx",
+        "bytes": 861356871,
+        "sha256": "a6bab857c28d27ac914a2d8e731011c0d9b361da7553efc6117e04f722e9f4ca"
+      },
+      "contract": {
+        "inputs": [
+          {
+            "name": "sample",
+            "dtype": "float32",
+            "dims": [1, 4, 64, 64]
+          },
+          {
+            "name": "timestep",
+            "dtype": "float32",
+            "dims": [1]
+          },
+          {
+            "name": "encoder_hidden_states",
+            "dtype": "float32",
+            "dims": [1, 77, 768]
+          }
+        ],
+        "outputs": [
+          {
+            "name": "out_sample",
+            "dtype": "float32",
+            "dims": [1, 4, 64, 64]
+          }
+        ],
+        "quantization": "int8-dequantize-linear-fp16"
+      },
+      "scaling": {
+        "factor": 0.18215,
+        "input": "scaled",
+        "output": "scaled"
+      }
+    },
+    {
+      "id": "vae_decoder",
+      "kind": "graph",
+      "role": "vae_decoder",
+      "path": "vae_decoder/model.onnx",
+      "source": {
+        "repository": "SimianLuo/LCM_Dreamshaper_v7",
+        "commitSHA": "a85df6a8bd976cdd08b4fd8f3b73f229c9e54df5",
+        "repoPath": "vae_decoder/model.onnx",
+        "bytes": 198093688,
+        "sha256": "0ea3df9f76ff9de5cea29106f246bf9b71297d418b013404f91dae5a0ddba98e"
+      },
+      "contract": {
+        "inputs": [
+          {
+            "name": "latent_sample",
+            "dtype": "float32",
+            "dims": [1, 4, 64, 64]
+          }
+        ],
+        "outputs": [
+          {
+            "name": "sample",
+            "dtype": "float32",
+            "dims": [1, 3, 512, 512]
+          }
+        ],
+        "imageRange": "minus-one-to-one"
+      },
+      "scaling": {
+        "factor": 0.18215,
+        "input": "raw"
+      }
+    }
+  ],
+  "profiles": {
+    "vae_roundtrip": {
+      "artifacts": {
+        "vae_encoder": "vae_encoder",
+        "vae_decoder": "vae_decoder"
+      }
+    },
+    "full_denoise": {
+      "artifacts": {
+        "vae_encoder": "vae_encoder",
+        "unet": "unet",
+        "vae_decoder": "vae_decoder"
+      },
+      "requiresShaderF16": true,
+      "minBufferBytes": 536870912
+    }
+  }
+}

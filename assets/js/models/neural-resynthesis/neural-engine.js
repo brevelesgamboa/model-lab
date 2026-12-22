@@ -1,10 +1,17 @@
 import { createCanvas, releaseCanvas, drawStudyHud } from "./baseline.js";
+import { BUILTIN_CONDITIONING_IDS } from "./builtin-conditioning.js";
 import { NeuralWorkerClient, isNeuralCancellation } from "./worker-client.js";
 import { isVerboseResynthesisLogging } from "./worker-diagnostics.js";
 const MAX_UNCAPTURED_ERRORS = 20;
+export function resolveConditioningPresetId(priorPreset) {
+  return BUILTIN_CONDITIONING_IDS.includes(priorPreset)
+    ? priorPreset
+    : "neutral";
+}
 export class NeuralVaeEngine {
   constructor({
     packId,
+    profile = "vae_roundtrip",
     onProgress,
     onDeviceEvent,
     workerFactory,
@@ -14,6 +21,7 @@ export class NeuralVaeEngine {
     verboseLogging = isVerboseResynthesisLogging(),
   } = {}) {
     this.packId = packId;
+    this.profile = profile === "full_denoise" ? "full_denoise" : "vae_roundtrip";
     this.verboseLogging = verboseLogging === true;
     this.onProgress = onProgress;
     this.onDeviceEvent = onDeviceEvent;
@@ -22,10 +30,11 @@ export class NeuralVaeEngine {
     this.createBitmap = createBitmap;
     this.clientFactory =
       clientFactory ?? ((options) => new NeuralWorkerClient(options));
-    this.backendLabel = "VAE ROUND-TRIP";
+    this.backendLabel =
+      this.profile === "full_denoise" ? "FULL DENOISE" : "VAE ROUND-TRIP";
     this.epoch = 0;
     this.diagnostics = {
-      profile: "vae_roundtrip",
+      profile: this.profile,
       verboseLogging: this.verboseLogging,
       deviceOwner: null,
       ortLogs: [],
@@ -37,6 +46,7 @@ export class NeuralVaeEngine {
       contracts: null,
       scaling: null,
       sessions: {},
+      memory: [],
       events: [],
       timings: { initializeMs: null, passesMs: [], releaseMs: null },
       metrics: {
@@ -188,6 +198,7 @@ export class NeuralVaeEngine {
     this.conditioning.getContext("2d").putImageData(edge, 0, 0);
     this.client = this.clientFactory({
       workerFactory: this.workerFactory,
+      timeoutMs: this.profile === "full_denoise" ? 180_000 : 120_000,
       onDeviceEvent: (event) => this._recordDeviceEvent(event),
       onProgress: (progress) => {
         this.diagnostics.events.push({
@@ -196,8 +207,17 @@ export class NeuralVaeEngine {
           phase: progress.phase,
           role: progress.role ?? null,
           requestId: progress.requestId ?? null,
+          ...(progress.cached !== undefined ? { cached: progress.cached } : {}),
+          ...(progress.step !== undefined ? { step: progress.step } : {}),
+          ...(progress.totalSteps !== undefined
+            ? { totalSteps: progress.totalSteps }
+            : {}),
+          ...(progress.timestep !== undefined
+            ? { timestep: progress.timestep }
+            : {}),
         });
-        if (this.diagnostics.events.length > 128)
+        const maxEvents = this.profile === "full_denoise" ? 256 : 128;
+        if (this.diagnostics.events.length > maxEvents)
           this.diagnostics.events.shift();
         if (progress.role && progress.inputMetadata)
           this.diagnostics.sessions[progress.role] = {
@@ -210,7 +230,7 @@ export class NeuralVaeEngine {
     try {
       const details = await this.client.initialize({
         packId: this.packId,
-        profile: "vae_roundtrip",
+        profile: this.profile,
         verboseLogging: this.verboseLogging,
       });
       if (this.closed || token !== this.epoch)
@@ -247,12 +267,30 @@ export class NeuralVaeEngine {
       bitmap = await this.createBitmap(input);
       if (this.closed || token !== this.epoch)
         throw new DOMException("Neural engine cancelled.", "AbortError");
-      const reply = await this.client.roundTrip(bitmap, { pass });
+      const reply =
+        this.profile === "full_denoise"
+          ? await this.client.fullDenoise(bitmap, {
+              pass,
+              strength: parameters.strength ?? 0.55,
+              steps: parameters.steps ?? 4,
+              seed: parameters.seed ?? 42,
+              seedMode: parameters.seedMode ?? "fixed",
+              conditioningPresetId: resolveConditioningPresetId(
+                parameters.priorPreset,
+              ),
+            })
+          : await this.client.roundTrip(bitmap, { pass });
       if (this.verboseLogging) {
         if (Array.isArray(reply.ortLogs))
           this.diagnostics.ortLogs = structuredClone(reply.ortLogs);
         if (Array.isArray(reply.placementLogs))
           this.diagnostics.placementLogs = structuredClone(reply.placementLogs);
+      }
+      if (reply.memory) {
+        this.diagnostics.memory.push({
+          pass,
+          ...structuredClone(reply.memory),
+        });
       }
       bitmap = reply.frame;
       if (this.closed || token !== this.epoch)
@@ -296,6 +334,7 @@ export class NeuralVaeEngine {
         psnrDb: mse === 0 ? Infinity : 10 * Math.log10(255 ** 2 / mse),
         originalRescue: parameters.originalRescue ?? 25,
         hudOverlay: parameters.hudOverlay ?? "off",
+        ...(reply.lcm ? { lcm: structuredClone(reply.lcm) } : {}),
       });
       return { frame, delta };
     } catch (error) {

@@ -31,6 +31,17 @@ const range = (key, label, min, max, value, help = "") => ({
   format: "integer",
   modulation: false,
 });
+const floatRange = (key, label, min, max, step, value, help = "") => ({
+  key,
+  label,
+  type: "range",
+  min,
+  max,
+  step,
+  default: value,
+  help,
+  modulation: false,
+});
 export const NEURAL_RESYNTHESIS_CONTROLS = [
   select(
     "processingMode",
@@ -38,7 +49,7 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
     [
       ["shader-baseline", "Shader Baseline"],
       ["vae-roundtrip", "VAE Round-Trip · WebGPU"],
-      ["full-denoise", "Full Denoise · pending B2"],
+      ["full-denoise", "Full Denoise · WebGPU"],
     ],
     "shader-baseline",
   ),
@@ -49,6 +60,40 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
     8,
     4,
     "Visible re-synthesis iterations. Each pass uses the preceding result.",
+  ),
+  floatRange(
+    "strength",
+    "Denoise Strength",
+    0,
+    1,
+    0.05,
+    0.55,
+    "LCM img2img noise strength. At 0, the UNet is bypassed and the VAE Round-Trip latent is decoded directly.",
+  ),
+  range(
+    "steps",
+    "LCM Steps",
+    1,
+    8,
+    4,
+    "Maximum LCM inference steps before strength truncation (diffusers LCMScheduler discrete grid).",
+  ),
+  select(
+    "seedMode",
+    "Seed Mode",
+    [
+      ["fixed", "Fixed"],
+      ["per-pass-drift", "Per-Pass Drift"],
+    ],
+    "fixed",
+  ),
+  range(
+    "seed",
+    "Seed",
+    0,
+    999999,
+    42,
+    "Deterministic Gaussian noise seed for Full Denoise.",
   ),
   range(
     "modelResolution",
@@ -75,10 +120,10 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
       ["soft", "Soft"],
       ["warm", "Warm"],
       ["cool", "Cool"],
-      ["neutral", "Neutral · embedding slot"],
-      ["weathered-natural", "Weathered Natural · embedding slot"],
-      ["micro-detail", "Micro Detail · embedding slot"],
-      ["empty-prompt", "Empty Prompt · embedding slot"],
+      ["neutral", "Neutral · embedding"],
+      ["weathered-natural", "Weathered Natural · embedding"],
+      ["micro-detail", "Micro Detail · embedding"],
+      ["empty-prompt", "Empty Prompt · embedding"],
     ],
     "balanced",
   ),
@@ -128,6 +173,10 @@ export const NEURAL_RESYNTHESIS_CONTROLS = [
 const COMPUTE_KEYS = new Set([
   "processingMode",
   "passes",
+  "strength",
+  "steps",
+  "seedMode",
+  "seed",
   "modelResolution",
   "originalRescue",
   "priorPreset",
@@ -162,7 +211,7 @@ export class NeuralResynthesisModel {
     this.name = "Neural Re-Synthesis";
     this.family = "Iterative still-image re-synthesis";
     this.description =
-      "Inspect progressive image changes with Shader Baseline or a strict WebGPU VAE Round-Trip. Full Denoise is pending B2.";
+      "Inspect progressive image changes with Shader Baseline, strict WebGPU VAE Round-Trip, or DreamShaper 8 LCM Full Denoise.";
     this.available = true;
     this.supportsModulation = false;
     this.supportsRandomize = false;
@@ -183,6 +232,10 @@ export class NeuralResynthesisModel {
         keys: [
           "processingMode",
           "passes",
+          "strength",
+          "steps",
+          "seedMode",
+          "seed",
           "modelResolution",
           "originalRescue",
           "priorPreset",
@@ -225,6 +278,7 @@ export class NeuralResynthesisModel {
     this.failedNeuralAttempt = null;
     this._failedAttemptId = 0;
     this.packId = null;
+    this.packProfiles = [];
     this.progress = null;
     this._releaseError = null;
     this.history = [];
@@ -242,6 +296,8 @@ export class NeuralResynthesisModel {
     this.onStateChange = null;
   }
   get backend() {
+    if (this.processingLabel === "FULL DENOISE")
+      return "WEBGPU / FULL DENOISE";
     return this.processingLabel === "VAE ROUND-TRIP"
       ? "WEBGPU / VAE ROUND-TRIP"
       : "WEBGL2 / SHADER BASELINE";
@@ -276,12 +332,17 @@ export class NeuralResynthesisModel {
   }
   setWeightPack(record) {
     const next = record?.executionReady ? record.id : null;
+    const nextProfiles =
+      record?.executionReady && Array.isArray(record.profiles)
+        ? [...record.profiles]
+        : [];
     if (
       next !== this.packId &&
       this.parameters.processingMode !== "shader-baseline"
     )
       this.cancel({ silent: true });
     this.packId = next;
+    this.packProfiles = nextProfiles;
     this._notify();
   }
   getDiagnostics() {
@@ -410,9 +471,11 @@ export class NeuralResynthesisModel {
     this._job = job;
     this._notify();
     this.processingLabel =
-      this.parameters.processingMode === "vae-roundtrip"
-        ? "VAE ROUND-TRIP"
-        : "SHADER BASELINE";
+      this.parameters.processingMode === "full-denoise"
+        ? "FULL DENOISE"
+        : this.parameters.processingMode === "vae-roundtrip"
+          ? "VAE ROUND-TRIP"
+          : "SHADER BASELINE";
     this.fallbackReason = "";
     this._diagnostics = null;
     this.progress = null;
@@ -420,21 +483,17 @@ export class NeuralResynthesisModel {
       .then(async () => {
         if (this._job !== job) return;
         if (this._releaseError) throw this._releaseError;
-        if (job.parameters.processingMode === "full-denoise") {
-          const error = new Error("Full Denoise is pending Milestone B2.");
-          error.code = "FULL_DENOISE_PENDING";
-          throw error;
-        }
-        await this._initializeJob(
-          job,
-          job.parameters.processingMode === "vae-roundtrip",
-        );
+        const mode = job.parameters.processingMode;
+        const neural = mode === "vae-roundtrip" || mode === "full-denoise";
+        const profile =
+          mode === "full-denoise" ? "full_denoise" : "vae_roundtrip";
+        await this._initializeJob(job, neural, profile);
       })
       .catch((error) => this._handleFailure(job, error));
     this._track(job, operation, () => this._schedule(job));
     return finished;
   }
-  async _initializeJob(job, neural) {
+  async _initializeJob(job, neural, profile = "vae_roundtrip") {
     const region = resolveRegion(
       job.source.width,
       job.source.height,
@@ -449,11 +508,24 @@ export class NeuralResynthesisModel {
     );
     const attemptId = neural ? ++this._failedAttemptId : null;
     job.neural = neural;
+    job.profile = profile;
     job.attemptId = attemptId;
     job.disposal = null;
+    if (
+      neural &&
+      profile === "full_denoise" &&
+      !this.packProfiles.includes("full_denoise")
+    ) {
+      const error = new Error(
+        "Full Denoise requires a verified v2 pack with the full_denoise profile.",
+      );
+      error.code = "FULL_DENOISE_PACK_REQUIRED";
+      throw error;
+    }
     job.engine = (neural ? this.neuralEngineFactory : this.engineFactory)({
       canvasFactory: this.canvasFactory,
       packId: this.packId,
+      ...(neural ? { profile } : {}),
       onProgress: (progress) => {
         if (this._job !== job) return;
         this.progress = progress;
@@ -512,7 +584,11 @@ export class NeuralResynthesisModel {
     this._reference = job.engine.reference;
     this._conditioning = job.engine.conditioning;
     job.published = true;
-    this.processingLabel = neural ? "VAE ROUND-TRIP" : "SHADER BASELINE";
+    this.processingLabel = !neural
+      ? "SHADER BASELINE"
+      : profile === "full_denoise"
+        ? "FULL DENOISE"
+        : "VAE ROUND-TRIP";
     this.status = this.isPaused ? "paused" : "running";
     this._notify();
   }
@@ -682,10 +758,8 @@ export class NeuralResynthesisModel {
       this._notify();
     }
   }
-  setClockRunning(running) {
-    if (running) this.resume();
-    else this.pause();
-  }
+  // Run Passes owns this finite job. CLOCK/visibility only govern viewport
+  // redraws; playback sync must neither pause it nor undo a manual Pause.
   isDynamic() {
     return this.isRunning && !this.isPaused;
   }

@@ -450,7 +450,7 @@ test("strict provider failure never retries CPU and Full Denoise/missing provena
   assert.equal(creates, 1);
   await f.pipeline.dispose();
   assert.throws(() => validateVaeArtifacts(f.manifest, "full_denoise"), {
-    code: "FULL_DENOISE_PENDING",
+    code: "FULL_DENOISE_PACK_REQUIRED",
   });
   f.manifest.artifacts[0].scaling.representation = "sample";
   assert.throws(() => validateVaeArtifacts(f.manifest), /posterior/);

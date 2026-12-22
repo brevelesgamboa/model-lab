@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createPlaybackController } from "../../assets/js/app/playback-controller.js";
 import { NeuralResynthesisModel } from "../../assets/js/models/neural-resynthesis.js";
 import { normalizeResynthesisParameters } from "../../assets/js/models/neural-resynthesis/parameters.js";
 const flush = async () => {
@@ -78,6 +79,112 @@ function fixture({ initialize, run, release } = {}) {
   }
   return { model, engines, scheduled, tick };
 }
+for (const processingMode of ["vae-roundtrip", "full-denoise"]) {
+  for (const passes of [4, 8]) {
+    test(`${processingMode} completes ${passes} passes across visibility changes with CLOCK off and no Resume`, async () => {
+      let finishPass;
+      const started = [],
+        states = [];
+      const { model, engines, tick, scheduled } = fixture({
+        run(engine, p, pass) {
+          started.push(pass);
+          return new Promise((resolve) => {
+            finishPass = () => resolve({ frame: canvas(), delta: canvas() });
+          });
+        },
+      });
+      model.setWeightPack({
+        id: "multi-pass-fixture",
+        executionReady: true,
+        profiles: ["vae_roundtrip", "full_denoise"],
+      });
+      model.onStateChange = (state) => states.push(state);
+      let hidden = false;
+      const playback = createPlaybackController({
+        getModel: () => model,
+        getEnabled: () => false,
+        getView: () => "lab",
+        isHidden: () => hidden,
+      });
+      playback.sync();
+      const finished = model.start({ processingMode, passes });
+      for (let pass = 1; pass <= passes; pass++) {
+        await tick();
+        assert.deepEqual(
+          started,
+          Array.from({ length: pass }, (_, i) => i + 1),
+        );
+        hidden = true;
+        playback.sync();
+        assert.equal(model.isPaused, false);
+        finishPass();
+        await flush();
+        assert.equal(model.completedPasses, pass);
+        assert.equal(engines.length, 1);
+        assert.equal(engines[0].disposed, pass === passes ? 1 : 0);
+        hidden = false;
+        playback.sync();
+      }
+      assert.equal((await finished).status, "completed");
+      assert.equal(scheduled.size, 0);
+      assert.equal(
+        states.some((state) => state.isPaused),
+        false,
+      );
+      assert.equal(model.fallbackReason, "");
+    });
+  }
+
+  test(`${processingMode} manual Pause finishes the active pass and Resume runs the remaining passes`, async () => {
+    let finishPass;
+    const { model, engines, tick, scheduled } = fixture({
+      run() {
+        return new Promise((resolve) => {
+          finishPass = () => resolve({ frame: canvas(), delta: canvas() });
+        });
+      },
+    });
+    model.setWeightPack({
+      id: "multi-pass-fixture",
+      executionReady: true,
+      profiles: ["vae_roundtrip", "full_denoise"],
+    });
+    let hidden = false;
+    const playback = createPlaybackController({
+      getModel: () => model,
+      getEnabled: () => true,
+      getView: () => "lab",
+      isHidden: () => hidden,
+    });
+    playback.sync();
+    const finished = model.start({ processingMode, passes: 4 });
+    await tick();
+    model.pause();
+    finishPass();
+    await model.waitForIdle();
+    hidden = true;
+    playback.sync();
+    hidden = false;
+    playback.sync();
+    await tick();
+    assert.equal(model.isPaused, true);
+    assert.equal(model.completedPasses, 1);
+    assert.equal(scheduled.size, 0);
+    assert.equal(engines[0].disposed, 0);
+    model.resume();
+    for (let pass = 2; pass <= 4; pass++) {
+      await tick();
+      finishPass();
+      await flush();
+      assert.equal(model.completedPasses, pass);
+    }
+    assert.equal((await finished).status, "completed");
+    assert.equal(engines.length, 1);
+    assert.equal(engines[0].disposed, 1);
+    assert.equal(model.fallbackReason, "");
+  });
+}
+
 test("neural parameters survive normalization; neural crop ignores baseline percentage", async () => {
   assert.equal(
     normalizeResynthesisParameters({
@@ -186,11 +293,38 @@ test("unconfirmed release blocks replacement allocation instead of silently fall
   assert.match(result.error, /release unconfirmed/);
   assert.equal(engines.length, 1);
 });
-test("Full Denoise remains gated without allocating either engine", async () => {
-  const { model, engines } = fixture();
-  const result = await model.start({ processingMode: "full-denoise" });
-  assert.match(result.error, /pending Milestone B2/);
-  assert.equal(engines.length, 0);
+test("Full Denoise falls back cleanly without allocating a neural engine when pack lacks full_denoise, and runs when present", async () => {
+  const { model, engines, tick } = fixture();
+  const missing = model.start({
+    processingMode: "full-denoise",
+    passes: 1,
+  });
+  await tick();
+  const missingState = await missing;
+  assert.match(missingState.fallbackReason, /full_denoise/);
+  assert.equal(engines.length, 1);
+  assert.equal(engines[0].neural, false);
+  assert.equal(
+    model.getDiagnostics().failedNeuralAttempt.code,
+    "FULL_DENOISE_PACK_REQUIRED",
+  );
+
+  const ready = fixture();
+  ready.model.setWeightPack({
+    id: "dreamshaper-8-lcm-int8-b2",
+    executionReady: true,
+    profiles: ["vae_roundtrip", "full_denoise"],
+  });
+  const ok = ready.model.start({
+    processingMode: "full-denoise",
+    passes: 1,
+  });
+  await ready.tick();
+  await ok;
+  assert.equal(ready.engines.length, 1);
+  assert.equal(ready.engines[0].neural, true);
+  assert.equal(ready.model.processingLabel, "FULL DENOISE");
+  assert.equal(ready.model.backend, "WEBGPU / FULL DENOISE");
 });
 
 test("failed neural evidence survives fallback, undefined baseline diagnostics and later baseline runs", async () => {
@@ -334,10 +468,11 @@ test("failedNeuralAttempt captures device diagnostics with verboseLogging off an
       emitDeviceEvent = opts.onDeviceEvent;
       return {
         initialize() {
-          throw Object.assign(
-            new Error("Failed to wait for the operation:3"),
-            { verboseLogging: false, ortLogs: [], ...deviceDiag },
-          );
+          throw Object.assign(new Error("Failed to wait for the operation:3"), {
+            verboseLogging: false,
+            ortLogs: [],
+            ...deviceDiag,
+          });
         },
         dispose() {},
         getDiagnostics() {

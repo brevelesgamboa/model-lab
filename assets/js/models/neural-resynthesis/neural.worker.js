@@ -1,6 +1,7 @@
 import { PackLoader } from "./pack-loader.js";
 import { createVaePipeline } from "./vae-pipeline.js";
 import { createIsolatedWebGpuRuntime } from "./webgpu-runtime.js";
+import { loadBuiltinConditioning } from "./builtin-conditioning.js";
 import { nchwToRgba, resolveFit, rgbaToNchw } from "./tensor-utils.js";
 import {
   createWorkerConsoleCapture,
@@ -11,16 +12,22 @@ import {
 const consoleCapture = createWorkerConsoleCapture();
 let activeRequest = null,
   lastFailedRequestId = null,
+  activeProfile = "vae_roundtrip",
   closing = false,
   deviceFailure,
   verboseLogging = false;
 const post = (message, transfer = []) => self.postMessage(message, transfer);
 const pipeline = createVaePipeline({
   loader: new PackLoader(),
-  getRuntime: () =>
+  getRuntime: ({
+    requiresShaderF16 = false,
+    minBufferBytes = 128 * 1024 * 1024,
+  } = {}) =>
     createIsolatedWebGpuRuntime({
       baseUrl: import.meta.url,
       verboseLogging,
+      requiresShaderF16,
+      minBufferBytes,
       onUncapturedError(entry) {
         if (closing) return;
         const targetId = activeRequest ?? lastFailedRequestId;
@@ -77,12 +84,13 @@ self.addEventListener("message", async ({ data }) => {
       id,
       type: "status",
       executionReady: true,
-      profile: "vae_roundtrip",
+      profile: activeProfile,
+      profiles: ["vae_roundtrip", "full_denoise"],
       webgpuApi: Boolean(self.navigator?.gpu),
       provider: "webgpu",
       cpuFallback: false,
       reason:
-        "VAE Round-Trip requires a verified compatible pack and hardware WebGPU. Full Denoise is pending B2.",
+        "VAE Round-Trip and Full Denoise require a verified compatible v2 pack and hardware WebGPU.",
     });
     return;
   }
@@ -95,9 +103,10 @@ self.addEventListener("message", async ({ data }) => {
     if (type === "initialize") {
       verboseLogging = data.verboseLogging === true;
       consoleCapture.setEnabled(verboseLogging);
+      activeProfile = data.profile || "vae_roundtrip";
       const details = await pipeline.initialize({
         packId: data.packId,
-        profile: data.profile,
+        profile: activeProfile,
         verboseLogging,
       });
       post({ id, type: "initialized", ...details });
@@ -115,10 +124,34 @@ self.addEventListener("message", async ({ data }) => {
         512,
         512,
       );
-      const result = await pipeline.roundTrip(input, {
-        requestId: id,
-        passId: data.pass ?? null,
-      });
+      let result,
+        lcm = null;
+      if (activeProfile === "full_denoise") {
+        const conditioning = await loadBuiltinConditioning(
+          data.conditioningPresetId || "neutral",
+        );
+        const denoise = await pipeline.fullDenoise(input, {
+          conditioning,
+          strength: data.strength ?? 0.55,
+          steps: data.steps ?? 4,
+          seed: data.seed ?? 42,
+          seedMode: data.seedMode ?? "fixed",
+          pass: data.pass ?? 1,
+          requestId: id,
+          passId: data.pass ?? null,
+        });
+        result = denoise.image;
+        lcm = {
+          ...denoise.lcm,
+          conditioningPresetId: conditioning.presetId,
+          conditioningContractId: conditioning.conditioningContractId,
+        };
+      } else {
+        result = await pipeline.roundTrip(input, {
+          requestId: id,
+          passId: data.pass ?? null,
+        });
+      }
       context.putImageData(
         new ImageData(nchwToRgba(result, 512, 512), 512, 512),
         0,
@@ -139,6 +172,13 @@ self.addEventListener("message", async ({ data }) => {
           fit.height,
         );
       output = native.transferToImageBitmap();
+      const memory = self.performance?.memory
+        ? {
+            usedJSHeapSize: self.performance.memory.usedJSHeapSize,
+            totalJSHeapSize: self.performance.memory.totalJSHeapSize,
+            jsHeapSizeLimit: self.performance.memory.jsHeapSizeLimit,
+          }
+        : null;
       post(
         {
           id,
@@ -146,6 +186,8 @@ self.addEventListener("message", async ({ data }) => {
           frame: output,
           fit,
           pass: data.pass,
+          ...(lcm ? { lcm } : {}),
+          memory,
           ...(verboseLogging
             ? {
                 ortLogs: consoleCapture.snapshot(),

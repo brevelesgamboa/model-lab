@@ -21,7 +21,7 @@ not an assertion of unrestricted use. Consult the complete source notices:
 
 - [Pinned converter/model card](https://huggingface.co/skillsafeai/dreamshaper-8-lcm-onnx-webgpu/blob/a310400909a293a7a937a54854910ed06469192b/README.md)
 - [DreamShaper 8 LCM upstream card](https://huggingface.co/Lykon/dreamshaper-8-lcm)
-- [CreativeML Open RAIL-M license and use restrictions](https://huggingface.co/runwayml/stable-diffusion-v1-5/blob/main/LICENSE)
+- [CreativeML Open RAIL-M license and use restrictions](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/LICENSE)
 - [OpenAI CLIP license](https://github.com/openai/CLIP/blob/main/LICENSE)
 
 `manifest.json` records the exact prompts, all 77 input token IDs, source sizes

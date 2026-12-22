@@ -779,15 +779,28 @@
                     </summary>
                     <p class="field__help">
                       Shader Baseline needs no weights. VAE Round-Trip requires
-                      WebGPU and a 334.9 MB pinned VAE pack. Downloads start
-                      only when requested. Full Denoise is pending B2.
+                      WebGPU and the 334.9 MB pinned VAE pack. Full Denoise
+                      adds the 861.4 MB DreamShaper 8 LCM int8 UNet (reusing the
+                      cached VAE blobs). Downloads start only when requested.
                     </p>
                     <p class="field__help">
-                      SimianLuo ONNX export · repository badge MIT · DreamShaper
-                      / Stable Diffusion ancestry carries Open RAIL-M
+                      SimianLuo VAE (repository badge MIT) and DreamShaper 8 LCM
+                      UNet (Open RAIL-M) carry CreativeML Open RAIL-M use
                       restrictions. Read the provenance and linked notices
                       before use.
                     </p>
+                    <select
+                      id="resynthesis-catalog-select"
+                      aria-label="Weight pack catalog"
+                    >
+                      <option value="simian-lcm-dreamshaper-v7-vae-b1">
+                        VAE Round-Trip · SimianLuo (335 MB)
+                      </option>
+                      <option value="dreamshaper-8-lcm-int8-b2">
+                        Full Denoise · DreamShaper 8 LCM int8 (1.20 GB / +861
+                        MB)
+                      </option>
+                    </select>
                     <select
                       id="resynthesis-pack-select"
                       aria-label="Cached weight pack"

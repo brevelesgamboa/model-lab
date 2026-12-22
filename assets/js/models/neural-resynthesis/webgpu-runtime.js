@@ -18,6 +18,8 @@ export async function createIsolatedWebGpuRuntime({
   onDeviceLost,
   onUncapturedError,
   verboseLogging = false,
+  requiresShaderF16 = false,
+  minBufferBytes = 128 * 1024 * 1024,
 } = {}) {
   if (!navigatorRef?.gpu) throw new Error("WebGPU is unavailable.");
   const adapter = await navigatorRef.gpu.requestAdapter({
@@ -33,16 +35,25 @@ export async function createIsolatedWebGpuRuntime({
     )
   )
     throw new Error("A hardware WebGPU adapter is required.");
-  // The B1 VAEs expose float32 tensors. Older hardware may execute them
-  // without shader-f16; later fp16 packs must declare that feature explicitly.
+  // B1 VAEs expose float32 tensors; fp16/int8-dequantized UNet profiles declare
+  // requiresShaderF16 explicitly and fail fast if the adapter lacks it.
   const shaderF16 = adapter.features.has("shader-f16");
-  const minimum = 128 * 1024 * 1024;
+  if (requiresShaderF16 && !shaderF16)
+    throw new Error(
+      "Hardware WebGPU shader-f16 support is required for Full Denoise.",
+    );
+  const minimum = Math.max(
+    128 * 1024 * 1024,
+    Number.isFinite(Number(minBufferBytes)) ? Number(minBufferBytes) : 0,
+  );
   if (
     adapter.limits.maxBufferSize < minimum ||
     adapter.limits.maxStorageBufferBindingSize < minimum
   )
     throw new Error(
-      "WebGPU buffer limits are insufficient for this VAE contract.",
+      requiresShaderF16
+        ? "WebGPU buffer limits are insufficient for this UNet profile."
+        : "WebGPU buffer limits are insufficient for this VAE contract.",
     );
   const adapterInfo = {
     vendor: info?.vendor || "",

@@ -22,7 +22,111 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test("B1 exposes fixed neural sizing and keeps Full Denoise gated", async ({
+for (const manualPause of [false, true]) {
+  test(`neural Run Passes ${manualPause ? "honors manual Pause and one Resume" : "completes with zero Resume clicks"} across visibility changes`, async ({
+    page,
+  }) => {
+    // Hold real adapter/engine RPC replies so a visibility event lands mid-pass.
+    await page.addInitScript(() => {
+      const NativeWorker = window.Worker;
+      window.__b1Passes = [];
+      window.__b1ResumeClicks = 0;
+      document.addEventListener(
+        "click",
+        (event) => {
+          if (
+            event.target.closest("#resynthesis-pause")?.textContent === "Resume"
+          )
+            window.__b1ResumeClicks++;
+        },
+        true,
+      );
+      window.Worker = class extends EventTarget {
+        constructor(url, options) {
+          super();
+          if (!String(url).endsWith("/neural.worker.js"))
+            return new NativeWorker(url, options);
+        }
+        postMessage(message) {
+          const { id, type } = message;
+          const reply = (data) =>
+            queueMicrotask(() =>
+              this.dispatchEvent(new MessageEvent("message", { data })),
+            );
+          if (type === "initialize") reply({ id, type: "initialized" });
+          else if (type === "run") {
+            window.__b1Passes.push(message.pass);
+            window.__b1PendingPass = {
+              pass: message.pass,
+              finish: () => {
+                window.__b1PendingPass = null;
+                reply({ id, type: "frame", frame: message.frame });
+              },
+            };
+          } else if (type === "dispose") reply({ id, type: "disposed" });
+        }
+        terminate() {}
+      };
+    });
+    await openLab(page);
+    await chooseMode(page, "vae-roundtrip");
+    if (manualPause) await page.locator("#toggle-animation").click();
+    await expect(page.locator("#toggle-animation")).toContainText(
+      manualPause ? "ON" : "OFF",
+    );
+    await page.locator("#resynthesis-run").click();
+    for (let pass = 1; pass <= 4; pass++) {
+      await expect
+        .poll(() => page.evaluate(() => window.__b1PendingPass?.pass))
+        .toBe(pass);
+      if (manualPause && pass === 2)
+        await page.locator("#resynthesis-pause").click();
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          value: true,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("blur"));
+        window.__b1PendingPass.finish();
+      });
+      await expect(page.locator("#resynthesis-status")).toContainText(
+        `${pass}/4 passes`,
+      );
+      await page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      if (manualPause && pass === 2) {
+        await expect(page.locator("#resynthesis-status")).toContainText(
+          "Paused",
+        );
+        await expect(page.locator("#resynthesis-pause")).toHaveText("Resume");
+        expect(await page.evaluate(() => window.__b1Passes)).toEqual([1, 2]);
+        expect(await page.evaluate(() => window.__b1PendingPass)).toBeNull();
+        expect(await page.evaluate(() => window.__b1ResumeClicks)).toBe(0);
+        await page.locator("#resynthesis-pause").click();
+      } else {
+        await expect(page.locator("#resynthesis-status")).not.toContainText(
+          "Paused",
+        );
+        await expect(page.locator("#resynthesis-pause")).toHaveText("Pause");
+      }
+    }
+    await expect(page.locator("#resynthesis-pause")).toBeDisabled();
+    await expect(page.locator("#resynthesis-filmstrip button")).toHaveCount(4);
+    await expect(page.locator("#resynthesis-status")).not.toContainText(
+      "fallback",
+    );
+    expect(await page.evaluate(() => window.__b1Passes)).toEqual([1, 2, 3, 4]);
+    expect(await page.evaluate(() => window.__b1ResumeClicks)).toBe(
+      manualPause ? 1 : 0,
+    );
+  });
+}
+
+test("B1 exposes fixed neural sizing and gates Full Denoise until a full_denoise pack is loaded", async ({
   page,
 }) => {
   await openLab(page);
@@ -38,7 +142,13 @@ test("B1 exposes fixed neural sizing and keeps Full Denoise gated", async ({
   ).toBeDisabled();
   await expect(
     parameter(page, "processingMode").locator('option[value="full-denoise"]'),
-  ).toContainText("pending B2");
+  ).toContainText("Full Denoise · WebGPU");
+  await expect(
+    parameter(page, "strength").locator("input.fine-input"),
+  ).toBeDisabled();
+  await expect(page.locator("#resynthesis-catalog-select")).toHaveValue(
+    "simian-lcm-dreamshaper-v7-vae-b1",
+  );
   await chooseMode(page, "shader-baseline");
   await expect(resolution).toBeEnabled();
 });
@@ -136,12 +246,7 @@ for (const verboseLogging of [false, true]) {
                     {
                       name: "latent_sample",
                       dtype: "float32",
-                      dims: [
-                        "batch_size",
-                        4,
-                        "height_latent",
-                        "width_latent",
-                      ],
+                      dims: ["batch_size", 4, "height_latent", "width_latent"],
                     },
                   ],
                 },
@@ -201,7 +306,9 @@ for (const verboseLogging of [false, true]) {
     const downloadPromise = page.waitForEvent("download");
     await page.locator("#resynthesis-diagnostics").click();
     const download = await downloadPromise;
-    const diagnostics = JSON.parse(await readFile(await download.path(), "utf8"));
+    const diagnostics = JSON.parse(
+      await readFile(await download.path(), "utf8"),
+    );
     const attempt = diagnostics.failedNeuralAttempt;
     const requests = await page.evaluate(
       () => window.__resynthesisDiagnosticRequests,

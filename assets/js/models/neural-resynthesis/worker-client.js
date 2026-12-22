@@ -149,6 +149,14 @@ export class NeuralWorkerClient {
       throw error;
     }
   }
+  async fullDenoise(frame, options = {}) {
+    try {
+      return await this.request("run", { frame, ...options }, [frame]);
+    } catch (error) {
+      frame.close?.();
+      throw error;
+    }
+  }
   cancel() {
     if (this.closed) return;
     this._rejectAll(

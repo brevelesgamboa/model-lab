@@ -12,6 +12,20 @@ const STUDIES = {
   "still-life": "Still Life",
   "fine-lines": "Fine Lines",
 };
+const PACK_CATALOG = [
+  {
+    id: "simian-lcm-dreamshaper-v7-vae-b1",
+    file: "lcm-dreamshaper-v7.json",
+    label: "VAE Round-Trip · SimianLuo (335 MB)",
+    buttonLabel: "Download VAE Pack · 335 MB",
+  },
+  {
+    id: "dreamshaper-8-lcm-int8-b2",
+    file: "dreamshaper-8-lcm-b2.json",
+    label: "Full Denoise · DreamShaper 8 LCM int8 (1.20 GB / +861 MB)",
+    buttonLabel: "Download Full Denoise (int8) · +861 MB",
+  },
+];
 const bytes = (n) => `${(Number(n || 0) / 1024 / 1024).toFixed(2)} MB`;
 export function createResynthesisController({
   elements,
@@ -120,17 +134,29 @@ export function createResynthesisController({
       by("resynthesis-mode-help").textContent =
         model.parameters.processingMode === "shader-baseline"
           ? "Shader Baseline uses the percentage resolution control."
-          : "Neural processing fits and pads to 512 × 512, then restores the working aspect ratio. Prior embeddings are reserved for B2; VAE Round-Trip does not use a prior.";
+          : model.parameters.processingMode === "full-denoise"
+            ? "Full Denoise fits and pads to 512 × 512, runs DreamShaper 8 LCM int8 UNet with SimianLuo VAE Option A, then restores aspect ratio. Baseline priors (Balanced–Cool) map to Neutral embedding."
+            : "Neural processing fits and pads to 512 × 512, then restores the working aspect ratio. Prior embeddings apply in Full Denoise mode; VAE Round-Trip does not use a prior.";
       for (const input of document.querySelectorAll(
         '[data-parameter="modelResolution"] input, [data-parameter="modelResolution"] button',
       ))
         input.disabled = model.parameters.processingMode !== "shader-baseline";
+      for (const key of ["strength", "steps", "seedMode", "seed"])
+        for (const input of document.querySelectorAll(
+          `[data-parameter="${key}"] input, [data-parameter="${key}"] select, [data-parameter="${key}"] button`,
+        ))
+          input.disabled = model.parameters.processingMode !== "full-denoise";
       const modeSelect = document.querySelector(
         'select[aria-label="Processing Mode"]',
       );
       if (modeSelect)
-        modeSelect.querySelector('option[value="full-denoise"]').disabled =
-          true;
+        modeSelect.querySelector('option[value="full-denoise"]').disabled = !(
+          record?.executionReady && record.profiles?.includes("full_denoise")
+        );
+      const catalogEntry = selectedCatalogEntry();
+      const downloadButton = by("resynthesis-weight-download");
+      if (downloadButton)
+        downloadButton.textContent = catalogEntry.buttonLabel;
       if (!pendingPhoto)
         say(
           state.error ||
@@ -344,22 +370,33 @@ export function createResynthesisController({
       detail.append(line);
     }
   }
+  function selectedCatalogEntry() {
+    const select = by("resynthesis-catalog-select");
+    return (
+      PACK_CATALOG.find((entry) => entry.id === select?.value) ||
+      PACK_CATALOG[0]
+    );
+  }
   function describeWeights() {
     by("resynthesis-weight-badge").textContent = record
       ? `· ${record.verified ? "Integrity checked" : "Unverified metadata"}`
       : "· Not loaded";
+    const profileLabel = record?.profiles?.includes("full_denoise")
+      ? "Supports VAE Round-Trip and Full Denoise."
+      : "Supports VAE Round-Trip.";
     by("resynthesis-weight-status").textContent = record
-      ? `${record.manifest.label} · ${bytes(record.bytes)} · ${record.storage}. ${record.executionReady ? "Integrity ready; actual tensor contracts and strict WebGPU support are checked on Run." : "Legacy or incomplete pack: neural execution is disabled until revalidated as version 2."}`
+      ? `${record.manifest.label} · ${bytes(record.bytes)} · ${record.storage}. ${record.executionReady ? `Integrity ready; ${profileLabel} Tensor contracts and strict WebGPU support are checked on Run.` : "Legacy or incomplete pack: neural execution is disabled until revalidated as version 2."}`
       : "No neural weights are bundled or downloaded automatically.";
     if (record) showProvenance(record.manifest);
     else void showCatalog();
   }
   async function showCatalog() {
     const token = weightRevision;
+    const entry = selectedCatalogEntry();
     try {
       const response = await fetch(
         new URL(
-          "../models/neural-resynthesis/packs/lcm-dreamshaper-v7.json",
+          `../models/neural-resynthesis/packs/${entry.file}`,
           import.meta.url,
         ),
       );
@@ -418,6 +455,8 @@ export function createResynthesisController({
     by("resynthesis-folder").disabled = busy;
     by("resynthesis-weight-download").disabled = busy;
     by("resynthesis-pack-select").disabled = busy;
+    const catalogSelect = by("resynthesis-catalog-select");
+    if (catalogSelect) catalogSelect.disabled = busy;
     by("resynthesis-weight-cancel").disabled = !busy || !weightRequest;
     by("resynthesis-weight-clear").disabled = busy;
     if (!disposed) update();
@@ -517,9 +556,19 @@ export function createResynthesisController({
         by("resynthesis-weight-status").textContent = error.message;
     }
   });
+  const catalogSelect = by("resynthesis-catalog-select");
+  if (catalogSelect)
+    listen(catalogSelect, "change", () => {
+      if (!isActive() || mutatingWeights) return;
+      const entry = selectedCatalogEntry();
+      const downloadButton = by("resynthesis-weight-download");
+      if (downloadButton) downloadButton.textContent = entry.buttonLabel;
+      if (!record) void showCatalog();
+    });
   listen(by("resynthesis-weight-download"), "click", async () => {
     if (!isActive() || weightRequest || mutatingWeights) return;
     const request = (weightRequest = new AbortController());
+    const entry = selectedCatalogEntry();
     weightBusy(true);
     const progress = by("resynthesis-weight-progress");
     progress.hidden = false;
@@ -528,7 +577,7 @@ export function createResynthesisController({
       await quiesceProcessing();
       const response = await fetch(
         new URL(
-          "../models/neural-resynthesis/packs/lcm-dreamshaper-v7.json",
+          `../models/neural-resynthesis/packs/${entry.file}`,
           import.meta.url,
         ),
         { signal: request.signal },
